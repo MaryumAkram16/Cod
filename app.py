@@ -2,7 +2,7 @@ import csv
 import io
 import os
 import sqlite3
-from contextlib import closing, asynccontextmanager
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,16 +15,17 @@ FIELDS = {"tracking_ref", "courier_status", "seller_note"}
 STATUSES = {"customer refused", "address incomplete", "customer unavailable"}
 
 
+DEFAULT_DB = "/tmp/cases.sqlite3" if os.environ.get("VERCEL") else ROOT / "cases.sqlite3"
+
+
 def connect():
-    db = sqlite3.connect(os.environ.get("COD_RESOLVE_DB", ROOT / "cases.sqlite3"))
+    db = sqlite3.connect(os.environ.get("COD_RESOLVE_DB", DEFAULT_DB))
     db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
     return db
 
 
-@asynccontextmanager
-async def lifespan(app):
-    with closing(connect()) as db, db:
-        db.executescript("""
+SCHEMA = """
             CREATE TABLE IF NOT EXISTS cases (
                 id INTEGER PRIMARY KEY,
                 tracking_ref TEXT NOT NULL,
@@ -38,11 +39,10 @@ async def lifespan(app):
                 message TEXT NOT NULL,
                 approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-        """)
-    yield
+"""
 
 
-app = FastAPI(title="COD Resolve", lifespan=lifespan)
+app = FastAPI(title="COD Resolve")
 
 
 def parse_upload(payload):
@@ -71,22 +71,41 @@ def parse_upload(payload):
 
 
 def recommendation(status, note):
-    if status.lower() == "address incomplete":
+    s = status.lower()
+    known = [f"Courier reported: {status}"]
+    if note:
+        known.append(f"Seller note: {note}")
+    if s == "address incomplete":
         return {
             "action": "Confirm delivery address",
+            "flag": None,
             "reason": "The courier marked the address incomplete. Ask the buyer for the missing details before a retry.",
+            "known": known,
+            "unknown": ["Which part of the address the rider could not find"],
             "draft": "Hi! The courier needs more address details. Could you confirm the full delivery address and a nearby landmark?",
+            "draft_ur": "السلام علیکم! کوریئر کو آپ کا مکمل پتہ درکار ہے۔ براہ کرم پورا پتہ اور قریبی نشانی بتا دیں۔",
+            "courier_draft": f"Please hold the parcel. We are confirming the full address with the buyer and will share it for a re-attempt.",
         }
-    if status.lower() == "customer refused" and note:
+    if s == "customer refused":
         return {
-            "action": "Review the seller note and confirm buyer intent",
-            "reason": "The courier marked the parcel refused. The seller note may add context. Confirm the buyer’s intent before closing the case.",
-            "draft": "Hi! The courier marked your parcel as refused. Could you confirm whether you still want the order and when you’re available?",
+            "action": "Confirm buyer intent",
+            "flag": "Unverified refusal: no contact evidence from the courier." + (" The seller note may contradict it." if note else ""),
+            "reason": "The courier marked the parcel refused. Ask the buyer directly and query the courier before closing the case.",
+            "known": known,
+            "unknown": ["Whether the buyer was actually contacted", "Whether the buyer still wants the order"],
+            "draft": "Hi! The courier marked your parcel as refused. Could you confirm whether you still want the order and when you're available?",
+            "draft_ur": "السلام علیکم! کوریئر نے آپ کا پارسل 'انکار' درج کیا ہے۔ کیا آپ اب بھی آرڈر چاہتے ہیں؟ آپ کب دستیاب ہوں گے؟",
+            "courier_draft": "Please share the call log or attempt evidence for this refusal, and hold the parcel while we confirm with the buyer.",
         }
     return {
         "action": "Confirm whether the buyer wants a retry",
-        "reason": f"The courier status is “{status}”. Ask the buyer to confirm before requesting another attempt.",
-        "draft": "Hi! Your delivery was unsuccessful. Would you still like the order? Please let us know when you’re available.",
+        "flag": None if note else "No seller context on this attempt.",
+        "reason": f"The courier status is \u201c{status}\u201d. Ask the buyer to confirm before requesting another attempt.",
+        "known": known,
+        "unknown": ["Whether the rider called the buyer", "A time the buyer will be available"],
+        "draft": "Hi! Your delivery was unsuccessful. Would you still like the order? Please let us know when you're available.",
+        "draft_ur": "السلام علیکم! آپ کی ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں؟ براہ کرم بتائیں آپ کب دستیاب ہوں گے۔",
+        "courier_draft": "Please confirm the attempt time and whether the buyer was called. Hold the parcel for a re-attempt once we confirm availability.",
     }
 
 
