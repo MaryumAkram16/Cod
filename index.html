@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COD Resolve</title>
+<style>
+:root { color-scheme: light; font: 16px/1.55 system-ui,sans-serif; color:#16283b; background:#f2f5f7; }
+* { box-sizing:border-box; }
+body { margin:0; }
+header { background:#102438; color:#fff; padding:2.5rem max(6vw,1.25rem); }
+h1,h2,h3,p { margin:0 0 .65rem; }
+h1 { font-size:clamp(2rem,5vw,3.25rem); }
+header p { color:#bed3e0; }
+main { max-width:920px; margin:auto; padding:2rem 1.25rem; }
+section,article { background:#fff; border:1px solid #d8e2e8; border-radius:12px; padding:1.25rem; margin-bottom:1rem; }
+form,.toolbar { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; }
+.toolbar { justify-content:space-between; margin-top:2rem; }
+input,button,textarea { font:inherit; }
+button { background:#006652; border:0; color:#fff; padding:.55rem .9rem; border-radius:6px; cursor:pointer; }
+button:disabled { opacity:.6; cursor:wait; }
+a { color:#006652; }
+.evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:.75rem; margin:1rem 0; }
+.evidence p { background:#f2f5f7; padding:.75rem; border-radius:6px; overflow-wrap:anywhere; }
+.evidence strong { display:block; }
+textarea { width:100%; padding:.65rem; border:1px solid #8196a6; border-radius:6px; margin:.25rem 0 .75rem; }
+small,#status { color:#455d70; }
+</style>
+</head>
+<body>
+<header><h1>COD Resolve</h1><p>Review failed deliveries and prepare buyer follow-ups.</p></header>
+<main>
+<section>
+<h2>Import courier report</h2>
+<form id="import-form">
+<input type="file" id="file" accept=".csv,text/csv" aria-label="Courier CSV" required>
+<button>Import CSV</button>
+<a href="/sample.csv">Download sample CSV</a>
+</form>
+<p id="status" role="status"></p>
+</section>
+<div class="toolbar"><h2>Delivery cases</h2><a href="/api/export">Export approved follow-ups</a></div>
+<div id="cases"></div>
+</main>
+<template id="case-template">
+<article>
+<h3 data-field="reference"></h3>
+<small data-field="source"></small>
+<div class="evidence">
+<p><strong>Courier status</strong><span data-field="courier"></span></p>
+<p><strong>Seller note</strong><span data-field="note"></span></p>
+</div>
+<p><strong data-field="action"></strong></p>
+<p data-field="reason"></p>
+<form class="approval">
+<label><span>Buyer message</span><textarea rows="3" required maxlength="2000"></textarea></label>
+<button>Approve follow-up</button>
+</form>
+<p data-field="approved"></p>
+</article>
+</template>
+<script>
+const statusLine = document.querySelector('#status');
+const caseList = document.querySelector('#cases');
+const importForm = document.querySelector('#import-form');
+
+async function request(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the submitted data.');
+    return data;
+}
+
+async function loadCases() {
+    const cases = await request('/api/cases');
+    caseList.replaceChildren();
+    if (!cases.length) caseList.textContent = 'Import the sample report to review your first case.';
+    for (const item of cases) {
+        const card = document.querySelector('#case-template').content.cloneNode(true);
+        const set = (field, value) => card.querySelector('[data-field="' + field + '"]').textContent = value;
+        set('reference', item.tracking_ref);
+        set('source', 'CSV line ' + item.source_row);
+        set('courier', item.courier_status);
+        set('note', item.seller_note || 'No seller note provided');
+        set('action', item.recommendation.action);
+        set('reason', item.recommendation.reason);
+        const form = card.querySelector('form');
+        const message = form.querySelector('textarea');
+        message.value = item.message ?? item.recommendation.draft;
+        const feedback = card.querySelector('[data-field="approved"]');
+        feedback.setAttribute('role', 'status');
+        if (item.approved_at) {
+            set('approved', 'Approved · ' + item.approved_at + ' UTC');
+            message.readOnly = true;
+            form.querySelector('button').remove();
+        } else {
+            form.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    await request('/api/cases/' + item.id + '/approve', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({message: message.value})
+                    });
+                    feedback.textContent = 'Follow-up approved.';
+                    message.readOnly = true;
+                    button.remove();
+                } catch (error) {
+                    feedback.textContent = error.message;
+                    button.disabled = false;
+                }
+            });
+        }
+        caseList.append(card);
+    }
+}
+
+importForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = importForm.querySelector('button');
+    button.disabled = true;
+    try {
+        const result = await request('/api/imports', {
+            method: 'POST',
+            body: document.querySelector('#file').files[0]
+        });
+        statusLine.textContent = result.imported + ' imported · ' + result.duplicates + ' already in the queue';
+        await loadCases();
+    } catch (error) {
+        statusLine.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
+loadCases().catch(error => statusLine.textContent = error.message);
+</script>
+</body>
+</html>
