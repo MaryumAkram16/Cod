@@ -2,7 +2,7 @@ import csv
 import io
 import os
 import sqlite3
-from contextlib import closing, asynccontextmanager
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,16 +15,17 @@ FIELDS = {"tracking_ref", "courier_status", "seller_note"}
 STATUSES = {"customer refused", "address incomplete", "customer unavailable"}
 
 
+DEFAULT_DB = "/tmp/cases.sqlite3" if os.environ.get("VERCEL") else ROOT / "cases.sqlite3"
+
+
 def connect():
-    db = sqlite3.connect(os.environ.get("COD_RESOLVE_DB", ROOT / "cases.sqlite3"))
+    db = sqlite3.connect(os.environ.get("COD_RESOLVE_DB", DEFAULT_DB))
     db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
     return db
 
 
-@asynccontextmanager
-async def lifespan(app):
-    with closing(connect()) as db, db:
-        db.executescript("""
+SCHEMA = """
             CREATE TABLE IF NOT EXISTS cases (
                 id INTEGER PRIMARY KEY,
                 tracking_ref TEXT NOT NULL,
@@ -38,11 +39,10 @@ async def lifespan(app):
                 message TEXT NOT NULL,
                 approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-        """)
-    yield
+"""
 
 
-app = FastAPI(title="COD Resolve", lifespan=lifespan)
+app = FastAPI(title="COD Resolve")
 
 
 def parse_upload(payload):
