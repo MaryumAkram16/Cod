@@ -458,7 +458,15 @@ def analyze(ctx, only=None):
             attempt = []
             try:
                 t0 = time.monotonic()
-                raw = run_loop(model, ctx, attempt, start + DEADLINE)
+                try:
+                    raw = run_loop(model, ctx, attempt, start + DEADLINE)
+                except urllib.error.HTTPError as exc:
+                    if exc.code not in (429, 503) or time.monotonic() - start > DEADLINE - 25:
+                        raise
+                    log(f"{model}: HTTP {exc.code}, retrying once in 2s")
+                    time.sleep(2)
+                    attempt = []
+                    raw = run_loop(model, ctx, attempt, start + DEADLINE)
                 plan, checks = guard(raw, ctx, "gemini", model)
                 log(f"{model}: plan in {time.monotonic() - t0:.1f}s, {len(attempt)} steps")
                 _working["model"] = model
