@@ -16,7 +16,7 @@ import urllib.request
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 API = BASE + "/models/{}:generateContent"
-PREFERRED = os.environ.get("GEMINI_MODEL", "")
+PREFERRED = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")  # tested working; others are backups
 # Tried in order after GEMINI_MODEL; the first one the key can use is remembered.
 FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-3-flash-preview",
                    "gemini-2.5-flash", "gemini-flash-lite-latest"]
