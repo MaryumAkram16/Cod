@@ -106,8 +106,12 @@ def tool_read_case(ctx, _args):
 
 
 def tool_lookup_courier_status(ctx, args):
-    status = str(args.get("status") or ctx["courier_status"]).lower()
-    return STATUS_RULES.get(status, {"meaning": "Unknown status", "verify": "Ask the buyer."})
+    asked = re.sub(r"[^a-z ]", "", str(args.get("status") or "").lower()).strip()
+    for key in (asked, ctx["courier_status"].lower()):
+        match = next((v for k, v in STATUS_RULES.items() if k == key or (key and k in key)), None)
+        if match:
+            return {"status": key, **match}
+    return {"meaning": "Unknown status", "verify": "Ask the buyer."}
 
 
 def tool_get_seller_policy(ctx, _args):
@@ -155,7 +159,7 @@ PLAN_PARAMS = {
 
 def declarations():
     decls = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {}}} for n, (_, d) in TOOLS.items()]
-    decls[1]["parameters"] = {"type": "OBJECT", "properties": {"status": {"type": "STRING"}}}
+    decls[1]["parameters"] = {"type": "OBJECT", "properties": {"status": {"type": "STRING", "description": "The exact courier_status from read_case, e.g. Customer refused."}}}
     decls.append({"name": "submit_plan", "description": "Submit the final plan for this case. Call this exactly once, last.", "parameters": PLAN_PARAMS})
     return decls
 
