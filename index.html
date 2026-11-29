@@ -516,7 +516,7 @@ $('#run-all').onclick = async () => {
 request('/api/agent').then(a => {
   const chip = $('#agent-chip');
   chip.classList.toggle('on', a.enabled);
-  chip.querySelector('span').textContent = a.enabled ? 'Gemini agent · ' + a.model : 'Agent: rules only';
+  chip.querySelector('span').textContent = a.enabled ? "Gemini agent" + (a.model && a.model !== "auto" ? " · " + a.model : "") : 'Agent: rules only';
   chip.title = a.enabled ? 'Gemini analyses each case' : 'Set GEMINI_API_KEY to enable Gemini';
 }).catch(() => {});
 

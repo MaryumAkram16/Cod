@@ -164,8 +164,18 @@ def list_cases():
 
 
 @app.get("/api/agent")
-def agent_status():
-    return {"enabled": agent.enabled(), "model": agent.MODEL}
+def agent_status(check: bool = False):
+    out = {"enabled": agent.enabled(), "model": agent._working["model"] or agent.MODEL}
+    if check and agent.enabled():
+        out["available_flash_models"] = agent.discover_models()
+    return out
+
+
+@app.get("/api/agent/selftest")
+def agent_selftest():
+    """Runs the agent on one synthetic case without saving anything."""
+    status, note = "Customer refused", "Buyer asked for delivery on Friday."
+    return agent.analyze(status, note, recommendation(status, note))
 
 
 @app.post("/api/cases/{case_id}/analyze")
