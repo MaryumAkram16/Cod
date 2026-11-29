@@ -87,7 +87,7 @@ ALLOWED = {
 }
 
 NEEDS_BUYER_MSG = {"ask_buyer", "confirm_address", "ask_buyer_and_query_courier"}
-NEEDS_COURIER_MSG = {"query_courier", "ask_buyer_and_query_courier", "request_reattempt"}
+NEEDS_COURIER_MSG = {"query_courier", "ask_buyer_and_query_courier", "request_reattempt", "recommend_return"}
 PRIORITIES = ("high", "medium", "low")
 
 # ---------------------------------------------------------------- tools
@@ -183,7 +183,8 @@ Work like an operations assistant:
    wait (nothing new and follow-up not due yet).
 4. Call submit_plan once with facts only from the tools (never invent names, dates, phone
    numbers or amounts), short polite drafts per the seller's tone, Urdu in Urdu script,
-   and follow_up_hours from the policy. Leave messages empty when the step needs none.
+   and follow_up_hours from the policy. recommend_return always needs a courier_message asking
+   the courier to return the parcel to origin. Leave other messages empty when the step needs none.
 The seller approves your plan before anything happens."""
 
 # ---------------------------------------------------------------- Gemini plumbing
@@ -411,7 +412,8 @@ def rules_plan(ctx):
         if re.search(r"deliver|received|done|ho gaya|mil gaya", last_courier, re.I):
             return base | {"next_step": "close_resolved", "priority": "low", "reasoning": "The courier reported the parcel delivered.", "follow_up_hours": 0}
         if ctx["attempts"] >= POLICY["max_reattempts"]:
-            return base | {"next_step": "recommend_return", "reasoning": "The re-attempt failed and the policy limit is reached.", "follow_up_hours": 0}
+            return base | {"next_step": "recommend_return", "reasoning": "The re-attempt failed and the policy limit is reached.", "follow_up_hours": 0,
+                           "courier_message": f"The re-attempt limit is reached for parcel {ctx['tracking_ref']}. Please return it to origin."}
         return base | {"next_step": "ask_buyer", "priority": "high", "reasoning": "The re-attempt did not succeed. Check with the buyer before trying again.",
                        "buyer_message_en": "Hi! The courier tried again but couldn't deliver. Do you still want the order, and when are you available?",
                        "buyer_message_ur": "السلام علیکم! کوریئر نے دوبارہ کوشش کی مگر ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں اور کب دستیاب ہوں گے؟"}
@@ -419,7 +421,7 @@ def rules_plan(ctx):
     if ctx["new_reply"] and last_reply:
         if NO.search(last_reply) and not YES.search(last_reply.replace("nahi", "")):
             return base | {"next_step": "recommend_return", "buyer_intent": "cancel", "reasoning": "The buyer said they no longer want the order.",
-                           "courier_message": "The buyer has cancelled. Please return the parcel to origin.", "follow_up_hours": 0}
+                           "courier_message": f"The buyer has cancelled parcel {ctx['tracking_ref']}. Please return it to origin.", "follow_up_hours": 0}
         if YES.search(last_reply) and ctx["attempts"] < POLICY["max_reattempts"]:
             return base | {"next_step": "request_reattempt", "priority": "high", "buyer_intent": "wants_delivery",
                            "reasoning": "The buyer confirmed they want the parcel. Book a re-attempt within policy.",
