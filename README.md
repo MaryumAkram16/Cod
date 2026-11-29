@@ -17,4 +17,4 @@ The first milestone uses deterministic suggestions and synthetic data. It is a s
 
 `agent.py` runs a Gemini case agent on each failed delivery. It reads the courier status and seller note, separates known facts from what is uncertain, flags contradictions, picks a next step from a fixed list, sets a priority, and drafts English/Urdu buyer messages and a courier query. Deterministic guardrails check every answer; if Gemini is unavailable or returns something unusable, the rule templates take over. Nothing is sent: the seller approves.
 
-Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-2.5-flash`) to enable Gemini. On Vercel, add it under Project Settings → Environment Variables and redeploy.
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-3.5-flash`, with other available Flash models as automatic backups) to enable Gemini. On Vercel, add it under Project Settings → Environment Variables and redeploy.
