@@ -26,7 +26,7 @@ PREFERRED = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")  # tested working
 FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-2.5-flash", "gemini-flash-lite-latest"]
 MODEL = PREFERRED or "auto"
 MAX_TURNS = 7
-DEADLINE = 75  # seconds for one agent run, all attempts together
+DEADLINE = 85  # seconds for one agent run, all attempts together
 _working = {"model": None}
 _cache = {"list": None}
 
@@ -165,8 +165,9 @@ seller recover ONE failed parcel by working it through its lifecycle:
 new -> awaiting_buyer / awaiting_courier -> reattempt_requested -> resolved or returned.
 
 Work like an operations assistant:
-1. Call read_case first. Then use lookup_courier_status, get_seller_policy and check_follow_up
-   as needed. Gather evidence before deciding.
+1. In your FIRST turn call read_case, lookup_courier_status, get_seller_policy and
+   check_follow_up together (parallel calls). Gather evidence before deciding. Call
+   submit_plan in your next turn unless you truly need another lookup.
 2. Interpret buyer replies in English, Urdu or Roman Urdu (e.g. "haan bhej do" = wants delivery,
    "nahi chahiye" = cancel). A courier "refused" scan is unverified; never treat it as proof
    and never claim the rider lied.
@@ -242,13 +243,22 @@ def run_loop(model, ctx, trace, deadline):
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "tools": [{"functionDeclarations": declarations()}],
         "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": {"temperature": 0.2, "thinkingConfig": {"thinkingLevel": "low"}},
     }
     for turn in range(MAX_TURNS):
         left = deadline - time.monotonic()
         if left < 4:
             raise AgentError("ran out of time")
-        data = _post(model, body | {"contents": contents}, timeout=min(35, left))
+        t0 = time.monotonic()
+        try:
+            data = _post(model, body | {"contents": contents}, timeout=min(40, left))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400 or "thinkingConfig" not in body["generationConfig"]:
+                raise
+            log(f"{model}: thinkingLevel not supported, retrying without it")
+            body["generationConfig"].pop("thinkingConfig")
+            data = _post(model, body | {"contents": contents}, timeout=min(40, deadline - time.monotonic()))
+        log(f"{model}: turn {turn + 1} took {time.monotonic() - t0:.1f}s")
         parts = data["candidates"][0]["content"].get("parts", [])
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
         if not calls:
