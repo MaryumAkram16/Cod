@@ -15,6 +15,10 @@ The first milestone uses deterministic suggestions and synthetic data. It is a s
 
 ## Case agent
 
-`agent.py` runs a Gemini case agent on each failed delivery. It reads the courier status and seller note, separates known facts from what is uncertain, flags contradictions, picks a next step from a fixed list, sets a priority, and drafts English/Urdu buyer messages and a courier query. Deterministic guardrails check every answer; if Gemini is unavailable or returns something unusable, the rule templates take over. Nothing is sent: the seller approves.
+`agent.py` is a tool-using agent that works each failed parcel through a lifecycle: New → Waiting for buyer/courier → Re-attempt requested → Delivered or Returned.
 
-Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-3.5-flash`, with other available Flash models as automatic backups) to enable Gemini. On Vercel, add it under Project Settings → Environment Variables and redeploy.
+On every run Gemini decides which tools to call (`read_case`, `lookup_courier_status`, `get_seller_policy`, `check_follow_up`), then calls `submit_plan` with one next step, buyer (English/Urdu) and courier messages, and a follow-up time. Fixed-code guardrails check the plan against the current stage, the evidence in the timeline (e.g. no re-attempt without a buyer reply) and the seller policy (re-attempt and reminder limits). The seller approves each plan; approval moves the case and schedules the follow-up. Logging a buyer reply or courier update, or a follow-up falling due, puts the case back in the agent's inbox. If Gemini is unavailable, a rule-based planner follows the same lifecycle.
+
+Demo helpers: `+24h` moves the demo clock so follow-ups fall due; `Reset demo` clears everything.
+
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-3.5-flash`, with other available Flash models as automatic backups). On Vercel, add it under Project Settings → Environment Variables and redeploy.

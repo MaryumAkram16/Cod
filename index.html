@@ -199,6 +199,41 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
   .actions .btn span.hide-sm { display:none; }
   .detail { padding:1rem; }
 }
+
+/* lifecycle additions */
+.stepper { display:flex; align-items:center; flex-wrap:wrap; row-gap:.4rem; }
+.stepper span { display:flex; align-items:center; gap:.35rem; font-size:.78rem; font-weight:600; color:var(--faint); }
+.stepper span i { width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-style:normal; font-size:.68rem; background:var(--line); color:var(--muted); }
+.stepper span.done { color:var(--muted); } .stepper span.done i { background:var(--brand-soft); color:var(--brand); }
+.stepper span.cur { color:var(--ink); } .stepper span.cur i { background:var(--brand); color:var(--brand-ink); box-shadow:0 0 0 4px color-mix(in srgb,var(--brand) 20%,transparent); }
+.stepper span.bad.cur i { background:var(--danger); color:#fff; }
+.stepper b { width:22px; height:2px; background:var(--line); margin:0 .35rem; }
+.tool { display:inline-block; font-family:"JetBrains Mono", monospace; font-size:.72rem; padding:.05rem .4rem; border-radius:5px; background:var(--panel); border:1px solid var(--line); color:var(--brand); margin-right:.4rem; }
+.trace li.guard::before { content:"✓"; background:var(--info); color:#fff; }
+.plan { display:grid; gap:.3rem; border-radius:12px; padding:.9rem 1rem; background:var(--panel-2); border:1px solid var(--line); border-left:4px solid var(--brand); }
+.plan .move { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; font-size:.82rem; color:var(--muted); }
+.plan .move em { font-style:normal; font-weight:700; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.05rem .45rem; }
+.plan b { font-size:1.05rem; }
+.plan p { color:var(--muted); font-size:.88rem; }
+.waiting { display:flex; gap:.7rem; align-items:center; padding:.9rem 1rem; border-radius:12px; background:var(--info-soft); color:var(--info); font-size:.9rem; font-weight:500; }
+.update { border:1px dashed color-mix(in srgb,var(--brand) 35%,var(--line)); border-radius:12px; padding:.9rem 1rem; display:grid; gap:.6rem; }
+.update-row { display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; }
+.update textarea { min-height:64px; }
+.seg { display:flex; background:var(--panel-2); border:1px solid var(--line); border-radius:8px; padding:.15rem; }
+.seg button { border:0; background:transparent; border-radius:6px; padding:.2rem .6rem; font-size:.8rem; font-weight:600; cursor:pointer; color:var(--muted); }
+.seg button[aria-pressed="true"] { background:var(--panel); color:var(--ink); box-shadow:var(--shadow); }
+.quick { font-size:.76rem; border:1px solid var(--line); background:var(--panel); border-radius:99px; padding:.15rem .6rem; cursor:pointer; color:var(--muted); }
+.quick:hover { color:var(--brand); border-color:var(--brand); }
+.log li.k-buyer_reply::before { background:var(--brand); border-color:var(--brand); }
+.log li.k-courier_update::before { background:var(--info); border-color:var(--info); }
+.log li.k-action::before { background:var(--ink); border-color:var(--ink); }
+.log li small { color:var(--faint); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.log li b { color:var(--ink); font-weight:600; }
+.clock { font-size:.78rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+.pill.wait { background:var(--info-soft); color:var(--info); }
+.pill.closed { background:var(--line); color:var(--muted); }
+.pill.reply { background:var(--brand-soft); color:var(--brand); }
+@media (max-width:520px) { .clock { display:none; } }
 </style>
 </head>
 <body>
@@ -215,55 +250,60 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
   <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-ff" viewBox="0 0 24 24" fill="currentColor"><path d="M4 6v12l8-6zM12 6v12l8-6z"/></symbol>
 </svg>
 
 <header class="top">
   <div class="brand"><div class="logo" aria-hidden="true"><svg width="20" height="20"><use href="#i-box"/></svg></div>
-    <div><h1>COD Resolve</h1><p>Failed-delivery recovery for COD sellers</p></div></div>
+    <div><h1>COD Resolve</h1><p>Failed-delivery recovery agent for COD sellers</p></div></div>
   <div class="actions">
     <span class="agent-pill" id="agent-chip"><i></i><span>Agent: checking…</span></span>
-    <button class="btn" id="load-sample" type="button"><svg width="16" height="16"><use href="#i-box"/></svg><span>Load demo data</span></button>
-    <button class="btn" id="run-all" type="button"><svg width="16" height="16"><use href="#i-spark"/></svg><span>Run agent<span class="hide-sm"> on open cases</span></span></button>
-    <a class="btn primary" href="/api/export"><svg width="16" height="16"><use href="#i-down"/></svg><span>Export<span class="hide-sm"> approved</span></span></a>
+    <span class="clock" id="clock" title="Demo clock"></span>
+    <button class="btn" id="ff" type="button" title="Move the demo clock forward to trigger follow-ups"><svg width="14" height="14"><use href="#i-ff"/></svg><span>+24h</span></button>
+    <button class="btn" id="load-sample" type="button"><svg width="16" height="16"><use href="#i-box"/></svg><span>Demo data</span></button>
+    <button class="btn" id="run-all" type="button"><svg width="16" height="16"><use href="#i-spark"/></svg><span>Run agent<span class="hide-sm"> on inbox</span></span></button>
+    <a class="btn primary" href="/api/export"><svg width="16" height="16"><use href="#i-down"/></svg><span>Export<span class="hide-sm"> actions</span></span></a>
   </div>
 </header>
 
 <main>
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-top">
-      <div><h2 id="hero-title">Turn every failed COD parcel into a clear next step</h2>
-        <p>The case agent reads the courier scan and your note, flags what doesn't add up, and drafts the buyer and courier messages. You stay in control: nothing is sent without your approval.</p></div>
+      <div><h2 id="hero-title">An agent that works each failed parcel until it's delivered or returned</h2>
+        <p>It uses tools to read the case, check courier rules and your policy, decides the next step, drafts the messages, and comes back when the buyer replies or a follow-up is due. You approve every move.</p></div>
     </div>
     <div class="pipe">
-      <div><em>1</em><p><b>Import report</b><span>Courier CSV with status and your note</span></p></div>
-      <div><em>2</em><p><b>Agent analyses</b><span>Facts, doubts, contradictions, priority</span></p></div>
-      <div><em>3</em><p><b>Guardrails check</b><span>Allowed actions only, safe drafts</span></p></div>
-      <div><em>4</em><p><b>You approve</b><span>Edit in English or Urdu, then export</span></p></div>
+      <div><em>1</em><p><b>Investigate</b><span>Reads timeline, courier rules, your policy</span></p></div>
+      <div><em>2</em><p><b>Decide &amp; draft</b><span>One next step, buyer + courier messages</span></p></div>
+      <div><em>3</em><p><b>You approve</b><span>Guardrails check, case moves forward</span></p></div>
+      <div><em>4</em><p><b>Follow through</b><span>Reacts to replies, reminds when overdue</span></p></div>
     </div>
   </section>
 
   <section class="stats" aria-label="Summary">
-    <div class="stat"><div class="ic g"><svg width="20" height="20"><use href="#i-box"/></svg></div><div><b id="s-total">0</b><span>Cases in queue</span></div></div>
-    <div class="stat"><div class="ic w"><svg width="20" height="20"><use href="#i-clock"/></svg></div><div><b id="s-pending">0</b><span>Need a decision</span></div></div>
-    <div class="stat"><div class="ic r"><svg width="20" height="20"><use href="#i-flag"/></svg></div><div><b id="s-flag">0</b><span>Flagged by agent</span></div></div>
-    <div class="stat"><div class="ic b"><svg width="20" height="20"><use href="#i-check"/></svg></div><div><b id="s-done">0</b><span>Follow-ups approved</span></div></div>
+    <div class="stat"><div class="ic r"><svg width="20" height="20"><use href="#i-flag"/></svg></div><div><b id="s-act">0</b><span>Need your action</span></div></div>
+    <div class="stat"><div class="ic w"><svg width="20" height="20"><use href="#i-clock"/></svg></div><div><b id="s-wait">0</b><span>Waiting on buyer or courier</span></div></div>
+    <div class="stat"><div class="ic g"><svg width="20" height="20"><use href="#i-check"/></svg></div><div><b id="s-res">0</b><span>Delivered</span></div></div>
+    <div class="stat"><div class="ic b"><svg width="20" height="20"><use href="#i-truck"/></svg></div><div><b id="s-ret">0</b><span>Returned</span></div></div>
   </section>
 
   <label class="drop" id="drop">
     <div class="ic"><svg width="20" height="20"><use href="#i-upload"/></svg></div>
     <p><strong>Import a courier report.</strong> Drop a CSV here or click to choose. Columns: <span class="mono">tracking_ref, courier_status, seller_note</span>.</p>
     <a class="btn sm ghost" href="/sample.csv" onclick="event.stopPropagation()">Sample CSV</a>
+    <button class="btn sm ghost" type="button" id="reset" onclick="event.preventDefault()">Reset demo</button>
     <input type="file" id="file" accept=".csv,text/csv">
   </label>
 
   <section class="work">
     <div class="panel queue">
       <div class="queue-head">
-        <h2>Case queue</h2>
+        <h2>Agent inbox</h2>
         <div class="tabs" role="group" aria-label="Filter">
-          <button data-filter="pending" aria-pressed="true">Open <small id="c-pending">0</small></button>
-          <button data-filter="done" aria-pressed="false">Approved <small id="c-done">0</small></button>
-          <button data-filter="all" aria-pressed="false">All <small id="c-all">0</small></button>
+          <button data-filter="act" aria-pressed="true">Action <small id="c-act">0</small></button>
+          <button data-filter="wait" aria-pressed="false">Waiting <small id="c-wait">0</small></button>
+          <button data-filter="closed" aria-pressed="false">Closed <small id="c-closed">0</small></button>
         </div>
         <label class="search"><svg width="16" height="16"><use href="#i-search"/></svg>
           <input id="search" type="search" placeholder="Search tracking ref or status" aria-label="Search cases"></label>
@@ -273,14 +313,14 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
     <div class="panel" id="detail"></div>
   </section>
 </main>
-<footer>Synthetic demo data · Drafts are never sent automatically · Workflow support, not a delivery guarantee</footer>
+<footer>Synthetic demo data · Messages are drafts until you approve; nothing is sent automatically · Workflow support, not a delivery guarantee</footer>
 <div class="toast" id="status" role="status" aria-live="polite"></div>
 
 <template id="empty-tpl">
   <div class="empty">
     <div class="big"><svg width="30" height="30"><use href="#i-truck"/></svg></div>
     <h3>No failed deliveries yet</h3>
-    <p>Load the demo report to see the agent analyse three failed COD parcels.</p>
+    <p>Load the demo report and watch the agent investigate three failed COD parcels.</p>
     <button class="btn primary" type="button" data-empty-load><svg width="16" height="16"><use href="#i-spark"/></svg>Load demo data</button>
   </div>
 </template>
@@ -289,8 +329,10 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
   <div class="detail">
     <div class="detail-head">
       <div><h2 class="mono" data-f="ref"></h2><small data-f="src"></small></div>
-      <div class="chips"><span class="pill" data-f="pill"></span></div>
+      <div class="chips" data-f="chips"></div>
     </div>
+    <div class="stepper" data-f="stepper"></div>
+
     <div class="agent" aria-live="polite">
       <div class="agent-head">
         <strong><span class="bot"><svg width="18" height="18"><use href="#i-bot"/></svg></span>Case agent <span class="src" data-f="srcbadge"></span> <span class="prio" data-f="prio"></span></strong>
@@ -298,42 +340,72 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
       </div>
       <ol class="trace" data-f="trace"></ol>
     </div>
-    <div class="flag" data-f="flag" role="note"><svg width="18" height="18"><use href="#i-flag"/></svg><span data-f="flagtext"></span></div>
-    <div class="facts">
-      <div><span class="label"><svg width="14" height="14"><use href="#i-check"/></svg>Known facts</span><ul class="k" data-f="known"></ul></div>
-      <div><span class="label"><svg width="14" height="14"><use href="#i-clock"/></svg>Still uncertain</span><ul class="u" data-f="unknown"></ul></div>
+
+    <div data-f="planbox">
+      <div class="flag" data-f="flag" role="note"><svg width="18" height="18"><use href="#i-flag"/></svg><span data-f="flagtext"></span></div>
+      <div class="plan" style="margin-top:.9rem">
+        <span class="label" style="margin:0">Agent's next step</span>
+        <b data-f="action"></b>
+        <div class="move" data-f="move"></div>
+        <p data-f="reason"></p>
+      </div>
+      <div class="facts" style="margin-top:.9rem">
+        <div><span class="label"><svg width="14" height="14"><use href="#i-check"/></svg>Known facts</span><ul class="k" data-f="known"></ul></div>
+        <div><span class="label"><svg width="14" height="14"><use href="#i-clock"/></svg>Still uncertain</span><ul class="u" data-f="unknown"></ul></div>
+      </div>
+      <form class="drafts" data-f="form" style="margin-top:.9rem">
+        <div class="draft" data-f="buyerbox">
+          <div class="draft-head"><span class="label">Message to buyer · WhatsApp</span>
+            <div class="lang" role="group" aria-label="Language">
+              <button type="button" data-lang="en" aria-pressed="true">EN</button>
+              <button type="button" data-lang="ur" aria-pressed="false" class="ur" style="line-height:1.6">اردو</button>
+            </div></div>
+          <div class="chat">
+            <div class="chat-top"><i>B</i>Buyer · <span data-f="chatref"></span></div>
+            <div class="bubble"><textarea data-f="buyer" maxlength="2000" aria-label="Message to buyer"></textarea><div class="meta">draft · not sent</div></div>
+          </div>
+        </div>
+        <div class="draft" data-f="courierbox">
+          <div class="draft-head"><span class="label"><svg width="14" height="14"><use href="#i-truck"/></svg>Message to courier</span>
+            <button type="button" class="btn sm" data-f="copy">Copy</button></div>
+          <div class="courier"><textarea data-f="courier" aria-label="Message to courier"></textarea></div>
+        </div>
+        <div class="approve-row">
+          <span class="note"><svg width="16" height="16"><use href="#i-shield"/></svg><span data-f="feedback">Approving moves the case forward and schedules the follow-up. Nothing is sent automatically.</span></span>
+          <button class="btn primary" data-f="approve"><svg width="16" height="16"><use href="#i-check"/></svg><span data-f="approvelabel">Approve</span></button>
+        </div>
+      </form>
     </div>
-    <div class="next"><svg width="20" height="20" style="color:var(--brand);margin-top:.15rem"><use href="#i-arrow"/></svg>
-      <div><span class="label" style="margin-bottom:.15rem">Suggested next action</span><b data-f="action"></b><p data-f="reason"></p></div></div>
-    <form class="drafts" data-f="form">
-      <div class="draft">
-        <div class="draft-head"><span class="label">Message to buyer · WhatsApp</span>
-          <div class="lang" role="group" aria-label="Language">
-            <button type="button" data-lang="en" aria-pressed="true">EN</button>
-            <button type="button" data-lang="ur" aria-pressed="false" class="ur" style="line-height:1.6">اردو</button>
-          </div></div>
-        <div class="chat">
-          <div class="chat-top"><i>B</i>Buyer · <span data-f="chatref"></span></div>
-          <div class="bubble"><textarea data-f="buyer" maxlength="2000" required aria-label="Message to buyer"></textarea><div class="meta">draft · not sent</div></div>
+    <div class="waiting" data-f="waitbox"><svg width="20" height="20"><use href="#i-clock"/></svg><span data-f="waittext"></span></div>
+
+    <div class="update" data-f="updatebox">
+      <div class="update-row" style="justify-content:space-between">
+        <span class="label" style="margin:0"><svg width="14" height="14"><use href="#i-msg"/></svg>Log a reply or courier update</span>
+        <div class="seg" role="group" aria-label="Update type">
+          <button type="button" data-kind="buyer_reply" aria-pressed="true">Buyer reply</button>
+          <button type="button" data-kind="courier_update" aria-pressed="false">Courier update</button>
         </div>
       </div>
-      <div class="draft">
-        <div class="draft-head"><span class="label"><svg width="14" height="14"><use href="#i-truck"/></svg>Query to courier</span>
-          <button type="button" class="btn sm" data-f="copy">Copy</button></div>
-        <div class="courier"><textarea data-f="courier" aria-label="Query to courier"></textarea></div>
+      <textarea data-f="updatetext" maxlength="500" placeholder="Paste the buyer's WhatsApp reply (English, Urdu or Roman Urdu)"></textarea>
+      <div class="update-row">
+        <span class="note" style="font-size:.76rem;color:var(--faint)">Try:</span>
+        <span data-f="quick" class="update-row"></span>
+        <button type="button" class="btn sm primary" data-f="logbtn" style="margin-left:auto">Log &amp; run agent</button>
       </div>
-      <div class="approve-row">
-        <span class="note" data-f="feedback" role="status"><svg width="16" height="16"><use href="#i-shield"/></svg>Approval records your decision. Nothing is sent.</span>
-        <button class="btn primary" data-f="approve"><svg width="16" height="16"><use href="#i-check"/></svg>Approve buyer follow-up</button>
-      </div>
-    </form>
-    <div class="log"><span class="label">Case log</span><ol data-f="log"></ol></div>
+    </div>
+
+    <div class="log"><span class="label">Case timeline</span><ol data-f="log"></ol></div>
   </div>
 </template>
 
 <script>
 const $ = s => document.querySelector(s);
-const state = { cases: [], filter: 'pending', q: '', selected: null, lang: {}, busy: new Set() };
+const state = { cases: [], filter: 'act', q: '', selected: null, lang: {}, busy: new Set(), kind: {} };
+const STAGE_FLOW = [['new', 'New'], ['awaiting', 'Waiting'], ['reattempt_requested', 'Re-attempt'], ['closed', 'Closed']];
+const QUICK = {
+  buyer_reply: ['Haan ji, Friday ko bhej dein', 'Nahi chahiye, cancel kar dein', 'House 12, Street 4, near Al-Fatah pharmacy', 'کل شام کو بھیج دیں'],
+  courier_update: ['Delivered, COD collected', 'Re-attempt failed: customer not available', 'Call log: rider called once, no answer']
+};
 const toast = $('#status');
 let toastTimer;
 
@@ -341,25 +413,26 @@ function say(msg, err) {
   toast.textContent = msg; toast.classList.toggle('err', !!err); toast.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), err ? 6000 : 3200);
 }
-
 async function request(url, options) {
   const res = await fetch(url, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the submitted data.');
   return data;
 }
+const post = (url, body) => request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const closed = c => c.stage === 'resolved' || c.stage === 'returned';
+const bucket = c => closed(c) ? 'closed' : (c.needs_action ? 'act' : 'wait');
+const fmt = t => t ? t.slice(5, 16).replace(' ', ' · ') : '';
 
 async function loadCases() {
   state.cases = await request('/api/cases');
-  if (state.selected && !state.cases.some(c => c.id === state.selected)) state.selected = null;
+  if (state.cases[0]) $('#clock').textContent = 'Demo time ' + fmt(state.cases[0].now);
   render();
 }
 
 function visible() {
   const q = state.q.toLowerCase();
-  return state.cases.filter(c =>
-    (state.filter === 'all' || (state.filter === 'done') === !!c.approved_at) &&
-    (!q || (c.tracking_ref + ' ' + c.courier_status).toLowerCase().includes(q)));
+  return state.cases.filter(c => bucket(c) === state.filter && (!q || (c.tracking_ref + ' ' + c.courier_status).toLowerCase().includes(q)));
 }
 
 function emptyState() {
@@ -370,38 +443,54 @@ function emptyState() {
 
 function render() {
   const cs = state.cases;
-  const open = cs.filter(c => !c.approved_at), done = cs.filter(c => c.approved_at);
-  $('#s-total').textContent = cs.length;
-  $('#s-pending').textContent = open.length;
-  $('#s-flag').textContent = open.filter(c => c.recommendation.flag).length;
-  $('#s-done').textContent = done.length;
-  $('#c-pending').textContent = open.length; $('#c-done').textContent = done.length; $('#c-all').textContent = cs.length;
+  const n = b => cs.filter(c => bucket(c) === b).length;
+  $('#s-act').textContent = n('act'); $('#s-wait').textContent = n('wait');
+  $('#s-res').textContent = cs.filter(c => c.stage === 'resolved').length;
+  $('#s-ret').textContent = cs.filter(c => c.stage === 'returned').length;
+  $('#c-act').textContent = n('act'); $('#c-wait').textContent = n('wait'); $('#c-closed').textContent = n('closed');
 
   const list = $('#list'); list.replaceChildren();
   const items = visible();
   if (!items.length) {
     if (!cs.length) list.append(emptyState());
-    else { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No cases match this view.'; list.append(e); }
+    else { const e = document.createElement('div'); e.className = 'empty'; e.textContent = state.filter === 'act' ? 'Inbox zero. Nothing needs you right now.' : 'No cases here.'; list.append(e); }
   }
-  if (!state.selected || !items.some(c => c.id === state.selected)) state.selected = items[0]?.id ?? null;
+  if (!state.selected || !cs.some(c => c.id === state.selected)) state.selected = items[0]?.id ?? null;
   for (const c of items) {
-    const r = c.recommendation;
+    const p = c.plan;
     const b = document.createElement('button');
     b.className = 'case'; b.type = 'button';
     b.setAttribute('aria-current', c.id === state.selected);
     b.innerHTML = '<span class="dot"></span><div><strong class="mono"></strong><small></small></div><span class="pill"></span>';
-    b.querySelector('.dot').classList.add(c.approved_at ? 'done' : (r.priority || 'low'));
+    b.querySelector('.dot').classList.add(closed(c) ? 'done' : (p?.priority || (c.needs_action ? 'medium' : 'low')));
     b.querySelector('strong').textContent = c.tracking_ref;
-    b.querySelector('small').textContent = c.courier_status + ' · ' + r.action;
-    const p = b.querySelector('.pill');
-    if (state.busy.has(c.id)) { p.className = 'pill ai'; p.innerHTML = '<span class="spin"></span>'; }
-    else if (c.approved_at) { p.className = 'pill done'; p.textContent = 'Approved'; }
-    else if (r.flag) { p.className = 'pill flagged'; p.textContent = 'Flagged'; }
-    else { p.className = 'pill pending'; p.textContent = r.priority ? r.priority[0].toUpperCase() + r.priority.slice(1) : 'Open'; }
+    b.querySelector('small').textContent = c.stage_label + ' · ' + (p ? p.action : c.courier_status);
+    const pill = b.querySelector('.pill');
+    if (state.busy.has(c.id)) { pill.className = 'pill ai'; pill.innerHTML = '<span class="spin"></span>'; }
+    else if (closed(c)) { pill.className = 'pill closed'; pill.textContent = c.stage === 'resolved' ? 'Delivered' : 'Returned'; }
+    else if (c.new_reply) { pill.className = 'pill reply'; pill.textContent = 'New reply'; }
+    else if (c.follow_up_due) { pill.className = 'pill flagged'; pill.textContent = 'Follow-up due'; }
+    else if (c.stage === 'new') { pill.className = p?.flag ? 'pill flagged' : 'pill pending'; pill.textContent = p ? (p.flag ? 'Flagged' : 'Plan ready') : 'New'; }
+    else { pill.className = 'pill wait'; pill.textContent = 'Due ' + fmt(c.follow_up_at); }
     b.onclick = () => { state.selected = c.id; render(); };
     list.append(b);
   }
   renderDetail();
+}
+
+function stepper(c) {
+  const box = document.createElement('div'); box.className = 'stepper';
+  const idx = { new: 0, awaiting_buyer: 1, awaiting_courier: 1, reattempt_requested: 2, resolved: 3, returned: 3 }[c.stage];
+  STAGE_FLOW.forEach(([key, label], i) => {
+    if (i) box.append(document.createElement('b'));
+    const s = document.createElement('span');
+    s.className = i < idx ? 'done' : (i === idx ? 'cur' : '');
+    if (i === 3 && c.stage === 'returned') s.classList.add('bad');
+    const text = i === 1 && idx === 1 ? c.stage_label : (i === 3 && idx === 3 ? c.stage_label : label);
+    s.innerHTML = '<i></i>'; s.querySelector('i').textContent = i < idx ? '✓' : i + 1; s.append(text);
+    box.append(s);
+  });
+  return box;
 }
 
 function renderDetail() {
@@ -409,92 +498,126 @@ function renderDetail() {
   const c = state.cases.find(x => x.id === state.selected);
   if (!c) {
     if (!state.cases.length) box.replaceChildren(emptyState());
-    else box.innerHTML = '<div class="empty"><h3>Pick a case</h3><p>Select a parcel from the queue to review it.</p></div>';
+    else box.innerHTML = '<div class="empty"><h3>Pick a case</h3><p>Select a parcel from the inbox.</p></div>';
     return;
   }
-  const r = c.recommendation;
+  const r = c.plan, busy = state.busy.has(c.id);
   const t = $('#detail-tpl').content.cloneNode(true);
   const f = n => t.querySelector('[data-f="' + n + '"]');
   f('ref').textContent = c.tracking_ref;
   f('chatref').textContent = c.tracking_ref;
-  f('src').textContent = c.courier_status + ' · imported from CSV line ' + c.source_row;
-  f('pill').className = 'pill ' + (c.approved_at ? 'done' : 'pending');
-  f('pill').textContent = c.approved_at ? 'Approved' : 'Needs decision';
+  f('src').textContent = c.courier_status + (c.seller_note ? ' · Note: ' + c.seller_note : '') + ' · re-attempts ' + c.attempts;
+  const chip = (cls, txt) => { const s = document.createElement('span'); s.className = 'pill ' + cls; s.textContent = txt; f('chips').append(s); };
+  chip(closed(c) ? 'closed' : 'pending', c.stage_label);
+  if (c.follow_up_at && !closed(c)) chip(c.follow_up_due ? 'flagged' : 'wait', (c.follow_up_due ? 'Follow-up due since ' : 'Follow-up ') + fmt(c.follow_up_at));
+  f('stepper').replaceWith(stepper(c));
 
-  const srcLabel = { gemini: 'Gemini', rules: 'Rules fallback', pending: 'Not run yet' }[r.source] || r.source;
+  // agent panel
+  const srcLabel = r ? ({ gemini: 'Gemini', rules: 'Rule planner' }[r.source] || r.source) : 'Idle';
   f('srcbadge').textContent = srcLabel;
-  if (r.source !== 'gemini') f('srcbadge').classList.add('rules');
-  if (r.priority) { f('prio').textContent = r.priority + ' priority'; f('prio').classList.add(r.priority); }
-  const trace = f('trace');
-  const steps = state.busy.has(c.id) ? [{ step: 'Working', detail: 'Reading the scan and your note…' }]
-    : (r.trace || [{ step: 'Waiting', detail: 'The agent has not analysed this case yet.' }]);
+  if (!r || r.source !== 'gemini') f('srcbadge').classList.add('rules');
+  if (r?.priority && !closed(c)) { f('prio').textContent = r.priority + ' priority'; f('prio').classList.add(r.priority); }
+  const steps = busy ? [{ step: 'Working', detail: 'Calling tools: reading the case, courier rules and your policy…', warn: true }]
+    : closed(c) ? [{ step: 'Case closed', detail: c.stage_label }]
+    : (r?.trace || [{ step: 'Idle', detail: c.needs_action ? 'Something changed. Run the agent to plan the next step.' : 'Waiting. The agent will plan again when a reply arrives or the follow-up is due.', warn: true }]);
   steps.forEach((s, i) => {
     const li = document.createElement('li');
-    li.style.animationDelay = (i * 60) + 'ms';
-    if (/skipped|Fell back|Waiting|Working|switched/.test(s.step + s.detail)) li.className = 'warn';
-    li.innerHTML = '<div><b></b> <span></span></div>';
-    li.querySelector('b').textContent = s.step + ':'; li.querySelector('span').textContent = s.detail;
-    trace.append(li);
+    li.style.animationDelay = (i * 70) + 'ms';
+    if (s.warn) li.className = 'warn'; else if (s.tool === 'guard') li.className = 'guard';
+    li.innerHTML = '<div></div>';
+    const d = li.firstChild;
+    if (s.tool && s.tool !== 'guard') { const tc = document.createElement('span'); tc.className = 'tool'; tc.textContent = s.tool + '()'; d.append(tc); }
+    const b = document.createElement('b'); b.textContent = (s.tool && s.tool !== 'guard' ? '' : s.step + ': '); d.append(b);
+    const sp = document.createElement('span'); sp.textContent = s.detail; d.append(sp);
+    f('trace').append(li);
   });
   const rerun = f('rerun');
-  if (state.busy.has(c.id)) { rerun.disabled = true; rerun.innerHTML = '<span class="spin"></span> Analysing'; }
-  else rerun.innerHTML = '<svg width="14" height="14"><use href="#i-spark"/></svg>' + (r.source === 'pending' ? 'Run agent' : 'Re-run agent');
+  if (busy) { rerun.disabled = true; rerun.innerHTML = '<span class="spin"></span> Working'; }
+  else rerun.innerHTML = '<svg width="14" height="14"><use href="#i-spark"/></svg>' + (r ? 'Re-run agent' : 'Run agent');
   rerun.onclick = () => runAgent(c.id);
-  if (c.approved_at) rerun.remove();
+  if (closed(c)) rerun.remove();
 
-  if (r.flag) f('flagtext').textContent = r.flag; else f('flag').remove();
-  for (const [k, arr] of [['known', r.known || []], ['unknown', r.unknown || []]])
-    for (const v of arr) { const li = document.createElement('li'); li.textContent = v; f(k).append(li); }
-  f('action').textContent = r.action;
-  f('reason').textContent = r.reason;
-
-  const buyer = f('buyer'), courier = f('courier'), feedback = f('feedback');
-  courier.value = r.courier_draft || '';
-  const langBox = t.querySelector('.lang');
-  const setLang = l => {
-    state.lang[c.id] = l;
-    buyer.value = l === 'ur' ? r.draft_ur : r.draft;
-    buyer.dir = l === 'ur' ? 'rtl' : 'ltr';
-    langBox.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l));
-  };
-  langBox.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang));
-
-  f('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(courier.value); say('Courier query copied.'); }
-    catch { courier.select(); }
-  };
-
-  const log = f('log');
-  const add = s => { const li = document.createElement('li'); li.textContent = s; log.append(li); };
-  add('Imported from courier report (line ' + c.source_row + ')');
-  if (c.analysed_at) add('Agent analysed (' + srcLabel + ') · ' + c.analysed_at + ' UTC');
-  add('Suggested: ' + r.action);
-  if (r.flag) add('Flagged for review');
-
-  if (c.approved_at) {
-    buyer.value = c.message; buyer.dir = /[؀-ۿ]/.test(c.message) ? 'rtl' : 'ltr';
-    buyer.readOnly = true; langBox.remove(); f('approve').remove();
-    feedback.lastChild.textContent = 'Approved ' + c.approved_at + ' UTC';
-    t.querySelector('.bubble .meta').textContent = 'approved · ready to send';
-    add('Buyer follow-up approved · ' + c.approved_at + ' UTC');
-  } else {
-    setLang(state.lang[c.id] || 'en');
+  // plan
+  const actionable = r && !busy && !closed(c) && r.next_step !== 'wait' && r.next_step !== 'none';
+  if (!actionable) f('planbox').remove();
+  if (r && r.next_step === 'wait' && !busy) f('waittext').textContent = 'Agent: ' + r.reason + (c.follow_up_at ? ' Next follow-up ' + fmt(c.follow_up_at) + '.' : '');
+  else if (!r && !busy && !closed(c) && !c.needs_action) f('waittext').textContent = 'Waiting on ' + (c.stage === 'awaiting_courier' || c.stage === 'reattempt_requested' ? 'the courier' : 'the buyer') + (c.follow_up_at ? '. Follow-up ' + fmt(c.follow_up_at) + '.' : '.') + ' Log their reply below, or use +24h to simulate time passing.';
+  else f('waitbox').remove();
+  if (actionable) {
+    if (r.flag) f('flagtext').textContent = r.flag; else f('flag').remove();
+    f('action').textContent = r.action;
+    const move = f('move');
+    move.innerHTML = 'Stage <em></em> → <em></em>';
+    move.querySelectorAll('em')[0].textContent = c.stage_label; move.querySelectorAll('em')[1].textContent = r.stage_after_label;
+    if (r.follow_up_hours) move.append(' · follow up in ' + r.follow_up_hours + 'h');
+    if (r.buyer_intent && r.buyer_intent !== 'none') move.append(' · buyer intent: ' + r.buyer_intent.replace('_', ' '));
+    f('reason').textContent = r.reason;
+    for (const [k, arr] of [['known', r.known || []], ['unknown', r.unknown || []]])
+      for (const v of arr) { const li = document.createElement('li'); li.textContent = v; f(k).append(li); }
+    if (!(r.unknown || []).length) f('unknown').closest('div').remove();
+    const buyer = f('buyer'), courier = f('courier');
+    if (!r.draft) f('buyerbox').remove();
+    if (!r.courier_draft) f('courierbox').remove(); else courier.value = r.courier_draft;
+    const langBox = t.querySelector('.lang');
+    const setLang = l => {
+      state.lang[c.id] = l;
+      buyer.value = l === 'ur' && r.draft_ur ? r.draft_ur : r.draft;
+      buyer.dir = l === 'ur' ? 'rtl' : 'ltr';
+      langBox?.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l));
+    };
+    langBox?.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang));
+    if (r.draft) setLang(state.lang[c.id] || 'en');
+    f('copy')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(courier.value); say('Courier message copied.'); } catch { courier.select(); }
+    });
+    f('approvelabel').textContent = 'Approve: ' + r.action;
     f('form').onsubmit = async e => {
       e.preventDefault();
-      const btn = e.target.querySelector('[data-f="approve"]') || e.submitter;
-      btn.disabled = true;
+      const btn = f2btn(e); btn.disabled = true;
       try {
-        await request('/api/cases/' + c.id + '/approve', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: buyer.value })
-        });
-        say('Approved follow-up for ' + c.tracking_ref + '.');
+        const res = await post('/api/cases/' + c.id + '/approve', { buyer_message: r.draft ? buyer.value : '', courier_message: r.courier_draft ? courier.value : '' });
+        say('Approved. ' + c.tracking_ref + ' → ' + r.stage_after_label + (res.follow_up_at ? ' · follow-up ' + fmt(res.follow_up_at) : ''));
+        delete state.lang[c.id];
         await loadCases();
       } catch (err) { say(err.message, true); btn.disabled = false; }
     };
   }
+
+  // log update
+  if (closed(c)) f('updatebox').remove();
+  else {
+    const kind = () => state.kind[c.id] || 'buyer_reply';
+    const ta = f('updatetext'), quick = f('quick'), seg = t.querySelector('.seg');
+    const paint = () => {
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind()));
+      ta.placeholder = kind() === 'buyer_reply' ? "Paste the buyer's WhatsApp reply (English, Urdu or Roman Urdu)" : 'Paste the courier\'s update or call log';
+      quick.replaceChildren(...QUICK[kind()].map(q => { const b = document.createElement('button'); b.type = 'button'; b.className = 'quick'; b.textContent = q; b.onclick = () => { ta.value = q; ta.dir = /[؀-ۿ]/.test(q) ? 'rtl' : 'ltr'; }; return b; }));
+    };
+    seg.querySelectorAll('button').forEach(b => b.onclick = () => { state.kind[c.id] = b.dataset.kind; paint(); });
+    paint();
+    f('logbtn').onclick = async () => {
+      if (!ta.value.trim()) return say('Type or pick a reply first.', true);
+      try {
+        await post('/api/cases/' + c.id + '/events', { kind: kind(), text: ta.value });
+        say((kind() === 'buyer_reply' ? 'Buyer reply' : 'Courier update') + ' logged. Agent is re-planning…');
+        await loadCases(); await runAgent(c.id);
+      } catch (err) { say(err.message, true); }
+    };
+  }
+
+  // timeline
+  const label = { imported: 'Imported', action: 'You approved', buyer_reply: 'Buyer replied', courier_update: 'Courier update' };
+  for (const e of [...c.events].reverse()) {
+    const li = document.createElement('li'); li.className = 'k-' + e.kind;
+    li.innerHTML = '<div><small></small> <b></b> <span></span></div>';
+    li.querySelector('small').textContent = fmt(e.at);
+    li.querySelector('b').textContent = (label[e.kind] || e.kind) + ': ';
+    li.querySelector('span').textContent = e.text.replace(/^Approved: /, '');
+    f('log').append(li);
+  }
   box.replaceChildren(t);
 }
+function f2btn(e) { return e.submitter || e.target.querySelector('[data-f="approve"]'); }
 
 async function runAgent(id, quiet) {
   if (state.busy.has(id)) return;
@@ -505,31 +628,48 @@ async function runAgent(id, quiet) {
   await loadCases();
 }
 
-$('#run-all').onclick = async () => {
-  const open = state.cases.filter(c => !c.approved_at);
-  if (!open.length) return say('No open cases to analyse.');
+async function runInbox() {
+  const todo = state.cases.filter(c => c.needs_action && !c.plan);
+  if (!todo.length) return say('Nothing needs the agent right now.');
   const btn = $('#run-all'); btn.disabled = true;
-  for (const [i, c] of open.entries()) { say('Agent analysing ' + (i + 1) + ' of ' + open.length + '…'); await runAgent(c.id, true); }
-  say('Agent finished ' + open.length + ' case' + (open.length > 1 ? 's' : '') + '.'); btn.disabled = false;
+  for (const [i, c] of todo.entries()) { say('Agent working case ' + (i + 1) + ' of ' + todo.length + '…'); await runAgent(c.id, true); }
+  say('Agent planned ' + todo.length + ' case' + (todo.length > 1 ? 's' : '') + '. Review and approve.'); btn.disabled = false;
+}
+$('#run-all').onclick = runInbox;
+
+$('#ff').onclick = async () => {
+  try {
+    await post('/api/clock', { hours: 24 });
+    await loadCases();
+    const due = state.cases.filter(c => c.follow_up_due && !c.plan).length;
+    say('Clock moved 24h.' + (due ? ' ' + due + ' follow-up' + (due > 1 ? 's' : '') + ' due: agent is drafting reminders…' : ''));
+    if (due) { state.filter = 'act'; syncTabs(); await runInbox(); }
+  } catch (e) { say(e.message, true); }
+};
+$('#reset').onclick = async () => {
+  if (!confirm('Clear all cases and start the demo again?')) return;
+  await post('/api/reset'); state.selected = null; await loadCases(); say('Demo reset.');
 };
 
 request('/api/agent').then(a => {
   const chip = $('#agent-chip');
   chip.classList.toggle('on', a.enabled);
-  chip.querySelector('span').textContent = a.enabled ? "Gemini agent" + (a.model && a.model !== "auto" ? " · " + a.model : "") : 'Agent: rules only';
-  chip.title = a.enabled ? 'Gemini analyses each case' : 'Set GEMINI_API_KEY to enable Gemini';
+  chip.querySelector('span').textContent = a.enabled ? 'Gemini agent' + (a.model && a.model !== 'auto' ? ' · ' + a.model : '') : 'Agent: rule planner';
+  chip.title = a.enabled ? 'Gemini plans each case using tools' : 'Set GEMINI_API_KEY to enable Gemini';
 }).catch(() => {});
 
 async function importBody(body) {
   say('Importing…');
   try {
     const r = await request('/api/imports', { method: 'POST', body });
-    say(r.imported + ' imported · ' + r.duplicates + ' already in the queue');
+    say(r.imported + ' imported · ' + r.duplicates + ' already in the inbox');
+    state.filter = 'act'; syncTabs();
     await loadCases();
-    if (r.imported) $('#run-all').click();
+    if (r.imported) await runInbox();
   } catch (e) { say(e.message, true); }
 }
 async function loadSample() { importBody(await (await fetch('/sample.csv')).blob()); }
+function syncTabs() { document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x.dataset.filter === state.filter)); }
 
 $('#file').onchange = e => { const file = e.target.files[0]; if (file) importBody(file); e.target.value = ''; };
 const drop = $('#drop');
@@ -537,11 +677,7 @@ drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const file = e.dataTransfer.files[0]; if (file) importBody(file); };
 $('#load-sample').onclick = loadSample;
-document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
-  state.filter = b.dataset.filter;
-  document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b));
-  render();
-});
+document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { state.filter = b.dataset.filter; syncTabs(); state.selected = null; render(); });
 $('#search').oninput = e => { state.q = e.target.value; render(); };
 loadCases().catch(e => say(e.message, true));
 </script>

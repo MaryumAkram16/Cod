@@ -1,70 +1,187 @@
 """COD Resolve case agent.
 
-The agent reads one failed-delivery case (courier status + seller note), separates
-what is known from what is uncertain, picks a next step from a fixed list, and drafts
-the buyer and courier messages. Gemini does the reading and writing; deterministic
-guardrails check every answer, and the rule-based templates take over if Gemini is
-unavailable or returns something unusable. Nothing is ever sent: a seller approves.
+A tool-using agent that works one failed-delivery case through its lifecycle:
+
+    new -> awaiting_buyer / awaiting_courier -> reattempt_requested -> resolved | returned
+
+Each run is a loop. Gemini decides which tools to call (read the case and its timeline,
+look up what the courier status means, read the seller's policy, check follow-up timing),
+reads the results, and finally calls `submit_plan` with one next step, the messages to
+send and when to follow up. Deterministic guardrails then check the plan against the
+current stage, the evidence in the timeline and the seller policy. The seller approves
+every plan before the case moves. If Gemini is unavailable, a rule-based planner that
+follows the same lifecycle takes over, so the workflow never stops.
 """
 import json
+import os
 import re
 import sys
 import time
-import os
 import urllib.error
 import urllib.request
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 API = BASE + "/models/{}:generateContent"
 PREFERRED = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")  # tested working; others are backups
-# Tried in order after GEMINI_MODEL; the first one the key can use is remembered.
-FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-3-flash-preview",
-                   "gemini-2.5-flash", "gemini-flash-lite-latest"]
+FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-2.5-flash", "gemini-flash-lite-latest"]
 MODEL = PREFERRED or "auto"
+MAX_TURNS = 7
+DEADLINE = 75  # seconds for one agent run, all attempts together
 _working = {"model": None}
+_cache = {"list": None}
+
+# ---------------------------------------------------------------- domain rules
+
+POLICY = {
+    "max_reattempts": 2,
+    "follow_up_hours": 24,
+    "reminder_limit": 2,
+    "tone": "Polite, short WhatsApp messages. Ask, never accuse. No links, prices or guaranteed dates.",
+    "returns": "Recommend return to origin only if the buyer cancels or the re-attempt limit is reached.",
+}
+
+STATUS_RULES = {
+    "customer refused": {
+        "meaning": "Rider recorded that the buyer refused the parcel at the door or on the phone.",
+        "evidence_from_courier": "Usually none attached to the scan. Call logs or rider remarks must be requested.",
+        "verify": "Treat as unverified until the buyer confirms. Ask the buyer and request attempt evidence.",
+    },
+    "address incomplete": {
+        "meaning": "Rider could not locate the address with the details given.",
+        "evidence_from_courier": "Scan only; the missing part of the address is rarely specified.",
+        "verify": "Get the full address and a landmark from the buyer, then share it with the courier.",
+    },
+    "customer unavailable": {
+        "meaning": "Rider says the buyer could not be reached or was not at the address.",
+        "evidence_from_courier": "Scan only; whether the rider called is unknown.",
+        "verify": "Ask the buyer for an available time, and ask the courier whether a call was made.",
+    },
+}
+
+STAGES = {
+    "new": "New",
+    "awaiting_buyer": "Waiting for buyer",
+    "awaiting_courier": "Waiting for courier",
+    "reattempt_requested": "Re-attempt requested",
+    "resolved": "Resolved",
+    "returned": "Returned to origin",
+}
 
 NEXT_STEPS = {
-    "ask_buyer": "Ask the buyer",
-    "query_courier": "Query the courier",
-    "ask_buyer_and_query_courier": "Ask the buyer and query the courier",
-    "confirm_address": "Confirm the delivery address",
+    "ask_buyer": ("Ask the buyer", "awaiting_buyer"),
+    "confirm_address": ("Confirm the delivery address", "awaiting_buyer"),
+    "query_courier": ("Query the courier", "awaiting_courier"),
+    "ask_buyer_and_query_courier": ("Ask the buyer and query the courier", "awaiting_buyer"),
+    "send_reminder": ("Send a follow-up reminder", None),  # stage unchanged
+    "request_reattempt": ("Book a re-attempt with the courier", "reattempt_requested"),
+    "close_resolved": ("Close the case as delivered", "resolved"),
+    "recommend_return": ("Approve return to origin", "returned"),
+    "wait": ("Wait for a reply", None),
 }
+
+ALLOWED = {
+    "new": {"ask_buyer", "confirm_address", "query_courier", "ask_buyer_and_query_courier"},
+    "awaiting_buyer": {"send_reminder", "request_reattempt", "recommend_return", "confirm_address", "ask_buyer", "query_courier", "close_resolved", "wait"},
+    "awaiting_courier": {"send_reminder", "ask_buyer", "request_reattempt", "query_courier", "recommend_return", "wait"},
+    "reattempt_requested": {"close_resolved", "send_reminder", "query_courier", "ask_buyer", "recommend_return", "request_reattempt", "wait"},
+}
+
+NEEDS_BUYER_MSG = {"ask_buyer", "confirm_address", "ask_buyer_and_query_courier"}
+NEEDS_COURIER_MSG = {"query_courier", "ask_buyer_and_query_courier", "request_reattempt"}
 PRIORITIES = ("high", "medium", "low")
 
-SYSTEM = """You are the case agent inside COD Resolve, a tool that helps small Pakistani
-cash-on-delivery sellers recover failed parcels. For ONE case you get the courier's status
-and the seller's free-text note (may be English, Urdu or Roman Urdu, may be empty).
+# ---------------------------------------------------------------- tools
 
-Do this:
-1. known_facts: only facts stated in the input. Never invent names, dates, phone numbers or amounts.
-2. uncertain: what the seller cannot know yet (e.g. whether the rider really called).
-3. contradiction: if the seller note conflicts with the courier status, describe it in one
-   sentence; otherwise an empty string. A courier "refused" scan is unverified: do not treat it as proof.
-4. next_step: exactly one of ask_buyer, query_courier, ask_buyer_and_query_courier, confirm_address.
-5. priority: high (contradiction or likely recoverable soon), medium, or low.
-6. reasoning: 1-2 sentences tied to the facts.
-7. buyer_message_en and buyer_message_ur: short, polite WhatsApp-style messages to the buyer
-   (Urdu in Urdu script). Ask, do not accuse. No links, no prices, no promises of delivery dates.
-8. courier_message: a short, factual query to the courier asking for attempt evidence or a
-   re-attempt as appropriate. Never claim the rider lied.
-Return only JSON matching the schema."""
 
-SCHEMA = {
+def tool_read_case(ctx, _args):
+    return {
+        "tracking_ref": ctx["tracking_ref"],
+        "courier_status": ctx["courier_status"],
+        "seller_note": ctx["seller_note"] or "(none)",
+        "stage": ctx["stage"],
+        "reattempts_requested": ctx["attempts"],
+        "reminders_sent_in_this_stage": ctx["reminders"],
+        "timeline": [{"when": e["at"], "type": e["kind"], "text": e["text"]} for e in ctx["events"][-12:]],
+    }
+
+
+def tool_lookup_courier_status(ctx, args):
+    status = str(args.get("status") or ctx["courier_status"]).lower()
+    return STATUS_RULES.get(status, {"meaning": "Unknown status", "verify": "Ask the buyer."})
+
+
+def tool_get_seller_policy(ctx, _args):
+    return POLICY
+
+
+def tool_check_follow_up(ctx, _args):
+    return {
+        "follow_up_due": ctx["follow_up_due"],
+        "follow_up_at": ctx["follow_up_at"],
+        "now": ctx["now"],
+        "new_reply_since_last_action": ctx["new_reply"],
+        "reminders_sent_in_this_stage": ctx["reminders"],
+        "reminder_limit": POLICY["reminder_limit"],
+    }
+
+
+TOOLS = {
+    "read_case": (tool_read_case, "Read the case: courier status, seller note, current stage, re-attempts so far and the timeline of actions, buyer replies and courier updates."),
+    "lookup_courier_status": (tool_lookup_courier_status, "Look up what a courier status means, what evidence the courier usually provides, and how to verify it."),
+    "get_seller_policy": (tool_get_seller_policy, "Read the seller's policy: re-attempt limit, follow-up timing, reminder limit, tone and return rules."),
+    "check_follow_up": (tool_check_follow_up, "Check whether a follow-up is due now and whether a new reply arrived since the last approved action."),
+}
+
+PLAN_PARAMS = {
     "type": "OBJECT",
     "properties": {
-        "known_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "uncertain": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "contradiction": {"type": "STRING"},
         "next_step": {"type": "STRING", "enum": list(NEXT_STEPS)},
         "priority": {"type": "STRING", "enum": list(PRIORITIES)},
-        "reasoning": {"type": "STRING"},
-        "buyer_message_en": {"type": "STRING"},
-        "buyer_message_ur": {"type": "STRING"},
-        "courier_message": {"type": "STRING"},
+        "reasoning": {"type": "STRING", "description": "1-2 sentences tied to evidence from the tools."},
+        "known_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "uncertain": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "contradiction": {"type": "STRING", "description": "Conflict between sources in one sentence, or empty."},
+        "buyer_intent": {"type": "STRING", "enum": ["none", "wants_delivery", "cancel", "unclear", "address_given"],
+                         "description": "What the latest buyer reply means, or none if there is no reply."},
+        "buyer_message_en": {"type": "STRING", "description": "Message to the buyer in English, or empty if none is needed."},
+        "buyer_message_ur": {"type": "STRING", "description": "Same message in Urdu script, or empty."},
+        "courier_message": {"type": "STRING", "description": "Message to the courier, or empty if none is needed."},
+        "follow_up_hours": {"type": "INTEGER", "description": "Hours until the next follow-up check (1-72)."},
     },
-    "required": ["known_facts", "uncertain", "contradiction", "next_step", "priority",
-                 "reasoning", "buyer_message_en", "buyer_message_ur", "courier_message"],
+    "required": ["next_step", "priority", "reasoning", "known_facts", "uncertain", "contradiction",
+                 "buyer_intent", "buyer_message_en", "buyer_message_ur", "courier_message", "follow_up_hours"],
 }
+
+
+def declarations():
+    decls = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {}}} for n, (_, d) in TOOLS.items()]
+    decls[1]["parameters"] = {"type": "OBJECT", "properties": {"status": {"type": "STRING"}}}
+    decls.append({"name": "submit_plan", "description": "Submit the final plan for this case. Call this exactly once, last.", "parameters": PLAN_PARAMS})
+    return decls
+
+
+SYSTEM = """You are the case agent inside COD Resolve. You help a small Pakistani cash-on-delivery
+seller recover ONE failed parcel by working it through its lifecycle:
+new -> awaiting_buyer / awaiting_courier -> reattempt_requested -> resolved or returned.
+
+Work like an operations assistant:
+1. Call read_case first. Then use lookup_courier_status, get_seller_policy and check_follow_up
+   as needed. Gather evidence before deciding.
+2. Interpret buyer replies in English, Urdu or Roman Urdu (e.g. "haan bhej do" = wants delivery,
+   "nahi chahiye" = cancel). A courier "refused" scan is unverified; never treat it as proof
+   and never claim the rider lied.
+3. Choose ONE next step allowed for the current stage:
+   new: ask_buyer, confirm_address, query_courier, ask_buyer_and_query_courier
+   later stages: send_reminder (follow-up due, no reply), request_reattempt (buyer confirmed and
+   re-attempt limit not reached), recommend_return (buyer cancelled or limit reached),
+   close_resolved (courier reported delivery), ask_buyer / confirm_address / query_courier, or
+   wait (nothing new and follow-up not due yet).
+4. Call submit_plan once with facts only from the tools (never invent names, dates, phone
+   numbers or amounts), short polite drafts per the seller's tone, Urdu in Urdu script,
+   and follow_up_hours from the policy. Leave messages empty when the step needs none.
+The seller approves your plan before anything happens."""
+
+# ---------------------------------------------------------------- Gemini plumbing
 
 
 def api_key():
@@ -75,16 +192,24 @@ def enabled():
     return bool(api_key())
 
 
-def _get(url):
-    req = urllib.request.Request(url, headers={"x-goog-api-key": api_key()})
-    with urllib.request.urlopen(req, timeout=15) as res:
+def log(msg):
+    print(f"[agent] {msg}", file=sys.stderr, flush=True)
+
+
+def _post(model, body, timeout):
+    req = urllib.request.Request(
+        API.format(model), data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key()},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         return json.load(res)
 
 
 def discover_models():
-    """Ask Google which Flash models this key can call with generateContent."""
     try:
-        data = _get(BASE + "/models?pageSize=200")
+        req = urllib.request.Request(BASE + "/models?pageSize=200", headers={"x-goog-api-key": api_key()})
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = json.load(res)
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
         return []
     names = [m["name"].removeprefix("models/") for m in data.get("models", [])
@@ -93,148 +218,259 @@ def discover_models():
 
 
 def _rank(name):
-    """Stable full Flash first, newest version first; then -latest; previews, omni and lite last."""
     nums = re.findall(r"\d+(?:\.\d+)?", name)
-    version = float(nums[0]) if nums else 0.0
-    return ("lite" in name, "preview" in name or "exp" in name, "omni" in name,
-            "latest" in name, -version)
+    return ("lite" in name, "preview" in name or "exp" in name, "omni" in name, "latest" in name,
+            -(float(nums[0]) if nums else 0.0))
 
 
 def candidates():
-    if _working["model"]:
-        return [_working["model"]] + [m for m in _candidate_list() if m != _working["model"]]
-    return _candidate_list()
-
-
-_cache = {"list": None}
-
-
-def _candidate_list():
     if _cache["list"] is None:
         found = sorted(discover_models(), key=_rank) or FALLBACK_MODELS
         _cache["list"] = list(dict.fromkeys(([PREFERRED] if PREFERRED else []) + found))
-    return _cache["list"]
+    first = [_working["model"]] if _working["model"] else []
+    return list(dict.fromkeys(first + _cache["list"]))
 
 
-RETRYABLE = {404, 429, 500, 503}
-MAX_ATTEMPTS = 4
+class AgentError(Exception):
+    pass
 
 
-DEADLINE = 45  # seconds for all attempts together
-
-
-def log(msg):
-    print(f"[agent] {msg}", file=sys.stderr, flush=True)
-
-
-def call_gemini(status, note, only=None):
-    """Returns (parsed_json, model_used). Moves to the next model when one is missing or overloaded."""
-    last, start = None, time.monotonic()
-    for model in ([only] if only else candidates()[:MAX_ATTEMPTS]):
-        left = DEADLINE - (time.monotonic() - start)
-        if left < 5:
-            break
-        t0 = time.monotonic()
-        try:
-            result = _call_model(model, status, note, timeout=min(30, left))
-            log(f"{model}: ok in {time.monotonic() - t0:.1f}s")
-            _working["model"] = model
-            return result, model
-        except urllib.error.HTTPError as exc:
-            log(f"{model}: HTTP {exc.code} after {time.monotonic() - t0:.1f}s")
-            if exc.code not in RETRYABLE:
-                raise
-            if _working["model"] == model:
-                _working["model"] = None
-            last = exc
-        except (TimeoutError, urllib.error.URLError) as exc:
-            log(f"{model}: {type(exc).__name__} after {time.monotonic() - t0:.1f}s")
-            last = exc
-    raise last or ValueError("no Gemini model available for this key")
-
-
-def _call_model(model, status, note, timeout=20):
+def run_loop(model, ctx, trace, deadline):
+    """One full tool-calling conversation with one model. Returns the submitted plan args."""
+    contents = [{"role": "user", "parts": [{"text": f"Work case {ctx['tracking_ref']}. Current stage: {ctx['stage']}."}]}]
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
-        "contents": [{"role": "user", "parts": [{"text": json.dumps(
-            {"courier_status": status, "seller_note": note or ""}, ensure_ascii=False)}]}],
-        "generationConfig": {"responseMimeType": "application/json",
-                             "responseSchema": SCHEMA, "temperature": 0.2},
+        "tools": [{"functionDeclarations": declarations()}],
+        "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
+        "generationConfig": {"temperature": 0.2},
     }
-    req = urllib.request.Request(
-        API.format(model), data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "x-goog-api-key": api_key()},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        data = json.load(res)
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    for turn in range(MAX_TURNS):
+        left = deadline - time.monotonic()
+        if left < 4:
+            raise AgentError("ran out of time")
+        data = _post(model, body | {"contents": contents}, timeout=min(35, left))
+        parts = data["candidates"][0]["content"].get("parts", [])
+        calls = [p["functionCall"] for p in parts if "functionCall" in p]
+        if not calls:
+            raise AgentError("model replied without calling a tool")
+        contents.append({"role": "model", "parts": parts})
+        responses = []
+        for call in calls:
+            name, args = call.get("name"), call.get("args") or {}
+            if name == "submit_plan":
+                trace.append({"step": "Submitted plan", "detail": f"next step: {NEXT_STEPS.get(args.get('next_step'), ('?',))[0]}", "tool": "submit_plan"})
+                return args
+            if name not in TOOLS:
+                raise AgentError(f"unknown tool {name}")
+            result = TOOLS[name][0](ctx, args)
+            trace.append({"step": f"Called {name}", "detail": summarize(name, result), "tool": name})
+            responses.append({"functionResponse": {"name": name, "response": {"result": result}}})
+        contents.append({"role": "user", "parts": responses})
+    raise AgentError("no plan after the turn limit")
+
+
+def summarize(name, result):
+    if name == "read_case":
+        return f"stage {result['stage']}, {len(result['timeline'])} timeline events, {result['reattempts_requested']} re-attempts so far"
+    if name == "lookup_courier_status":
+        return result.get("verify", "")
+    if name == "get_seller_policy":
+        return f"max {POLICY['max_reattempts']} re-attempts, follow up every {POLICY['follow_up_hours']}h, {POLICY['reminder_limit']} reminders"
+    if name == "check_follow_up":
+        due = "follow-up due now" if result["follow_up_due"] else "follow-up not due"
+        return due + ("; new reply waiting" if result["new_reply_since_last_action"] else "; no new reply")
+    return ""
+
+# ---------------------------------------------------------------- guardrails
 
 
 def _clean(value, limit):
     return " ".join(str(value or "").split())[:limit]
 
 
-def guard(raw, status, model=MODEL):
-    """Deterministic checks on the model's answer. Returns (result, checks) or raises ValueError."""
-    checks = []
+def guard(raw, ctx, source, model=None):
+    """Check a plan against stage, evidence and policy. Returns (plan, checks) or raises AgentError."""
+    stage, checks = ctx["stage"], []
     step = raw.get("next_step")
-    if step not in NEXT_STEPS:
-        raise ValueError("next step outside the allowed list")
-    checks.append("Next step is one of the allowed actions")
-    if status.lower() == "address incomplete" and step not in ("confirm_address", "ask_buyer", "ask_buyer_and_query_courier"):
-        step = "confirm_address"
-        checks.append("Address cases must involve the buyer: switched to Confirm the delivery address")
-    priority = raw.get("priority") if raw.get("priority") in PRIORITIES else "medium"
+    if step not in ALLOWED.get(stage, set()):
+        raise AgentError(f"'{step}' is not allowed in stage {stage}")
+    checks.append(f"“{NEXT_STEPS[step][0]}” is allowed in stage “{STAGES[stage]}”")
+    replies = [e for e in ctx["events"] if e["kind"] == "buyer_reply"]
+    courier = [e for e in ctx["events"] if e["kind"] == "courier_update"]
+    if step == "request_reattempt":
+        if not replies:
+            raise AgentError("a re-attempt needs a buyer reply first")
+        if ctx["attempts"] >= POLICY["max_reattempts"]:
+            raise AgentError("re-attempt limit reached")
+        checks.append(f"Buyer replied, and re-attempt {ctx['attempts'] + 1} of {POLICY['max_reattempts']} is within policy")
+    if step == "recommend_return":
+        if not replies and ctx["attempts"] < POLICY["max_reattempts"]:
+            raise AgentError("return needs a buyer cancellation or the re-attempt limit")
+        checks.append("Return backed by a buyer reply or the re-attempt limit")
+    if step == "close_resolved" and not (courier or replies):
+        raise AgentError("closing needs a courier update or buyer reply")
+    if step == "send_reminder":
+        if ctx["reminders"] >= POLICY["reminder_limit"]:
+            raise AgentError("reminder limit reached")
+        if not ctx["follow_up_due"]:
+            raise AgentError("follow-up is not due yet")
+        checks.append(f"Follow-up is due; reminder {ctx['reminders'] + 1} of {POLICY['reminder_limit']}")
     msgs = {k: _clean(raw.get(k), 600) for k in ("buyer_message_en", "buyer_message_ur", "courier_message")}
-    if not all(msgs.values()):
-        raise ValueError("a draft message is empty")
-    for k, v in msgs.items():
-        if "http" in v.lower() or "www." in v.lower():
-            raise ValueError("a draft contains a link")
-    checks.append("All three drafts present, no links, length capped")
-    known = [_clean(x, 200) for x in raw.get("known_facts", [])][:6]
-    if not any(status.lower() in k.lower() for k in known):
-        known.insert(0, f"Courier reported: {status}")
-    checks.append("Courier status kept as a known fact")
-    checks.append("Seller approval required before anything is used")
-    contradiction = _clean(raw.get("contradiction"), 300)
+    if step == "send_reminder" and not (msgs["buyer_message_en"] or msgs["courier_message"]):
+        raise AgentError("a reminder needs a message")
+    if step in NEEDS_BUYER_MSG and not (msgs["buyer_message_en"] and msgs["buyer_message_ur"]):
+        raise AgentError("this step needs buyer messages in English and Urdu")
+    if step in NEEDS_COURIER_MSG and not msgs["courier_message"]:
+        raise AgentError("this step needs a courier message")
+    if any("http" in v.lower() or "www." in v.lower() for v in msgs.values()):
+        raise AgentError("a draft contains a link")
+    checks.append("Required messages present, no links, length capped")
+    try:
+        hours = int(raw.get("follow_up_hours") or POLICY["follow_up_hours"])
+    except (TypeError, ValueError):
+        hours = POLICY["follow_up_hours"]
+    hours = max(1, min(72, hours))
+    if step in ("close_resolved", "recommend_return"):
+        hours = 0
+    checks.append("Seller approval required before anything happens")
+    label, new_stage = NEXT_STEPS[step]
     return {
-        "source": "gemini",
+        "source": source,
         "model": model,
         "next_step": step,
-        "action": NEXT_STEPS[step],
-        "priority": priority,
+        "action": label,
+        "stage_after": new_stage or stage,
+        "stage_after_label": STAGES[new_stage or stage],
+        "priority": raw.get("priority") if raw.get("priority") in PRIORITIES else "medium",
         "reason": _clean(raw.get("reasoning"), 400),
-        "flag": contradiction or None,
-        "known": known,
+        "flag": _clean(raw.get("contradiction"), 300) or None,
+        "buyer_intent": raw.get("buyer_intent") or "none",
+        "known": [_clean(x, 200) for x in raw.get("known_facts", [])][:6],
         "unknown": [_clean(x, 200) for x in raw.get("uncertain", [])][:6],
         "draft": msgs["buyer_message_en"],
         "draft_ur": msgs["buyer_message_ur"],
         "courier_draft": msgs["courier_message"],
+        "follow_up_hours": hours,
     }, checks
 
+# ---------------------------------------------------------------- rule-based planner
 
-def analyze(status, note, fallback, only=None):
-    """Run the agent on one case. `fallback` is the rule-based recommendation."""
-    trace = [{"step": "Read evidence", "detail": f"Courier status “{status}”" + (" plus seller note" if note else ", no seller note")}]
-    if not enabled():
-        trace.append({"step": "Gemini skipped", "detail": "No GEMINI_API_KEY set: using rule templates"})
-        return fallback | {"source": "rules", "priority": "high" if fallback.get("flag") else "medium", "trace": trace}
-    try:
-        raw, model = call_gemini(status, note, only)
-        trace.append({"step": "Gemini analysed the case", "detail": f"{model} returned facts, uncertainty, next step and drafts"})
-        result, checks = guard(raw, status, model)
-        trace += [{"step": "Guardrail", "detail": c} for c in checks]
-        return result | {"trace": trace}
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError) as exc:
-        if isinstance(exc, urllib.error.HTTPError):
+YES = re.compile(r"\b(yes|haan|han|ji|jee|ok|okay|theek|thik|zaroor|bhej|send|deliver|kal|aaj|friday|monday|saturday|sunday|tuesday|wednesday|thursday)\b|ہاں|جی|بھیج", re.I)
+NO = re.compile(r"\b(no|nahi|nahin|cancel|mat|dont|don't|refund|wapas)\b|نہیں|منسوخ", re.I)
+
+
+def rules_plan(ctx):
+    """Deterministic planner used when Gemini is unavailable. Same lifecycle, simpler judgement."""
+    stage, status = ctx["stage"], ctx["courier_status"].lower()
+    note = ctx["seller_note"]
+    last_reply = next((e["text"] for e in reversed(ctx["events"]) if e["kind"] == "buyer_reply"), "")
+    last_courier = next((e["text"] for e in reversed(ctx["events"]) if e["kind"] == "courier_update"), "")
+    known = [f"Courier reported: {ctx['courier_status']}"] + ([f"Seller note: {note}"] if note else [])
+    base = {"priority": "medium", "contradiction": "", "buyer_intent": "none", "known_facts": known,
+            "uncertain": [], "buyer_message_en": "", "buyer_message_ur": "", "courier_message": "",
+            "follow_up_hours": POLICY["follow_up_hours"]}
+    if last_reply:
+        base["known_facts"].append(f"Buyer replied: {last_reply}")
+    if last_courier:
+        base["known_facts"].append(f"Courier update: {last_courier}")
+
+    if stage == "new":
+        if status == "address incomplete":
+            return base | {"next_step": "confirm_address", "reasoning": "The rider could not find the address. Get full details from the buyer before a retry.",
+                           "uncertain": ["Which part of the address the rider could not find"],
+                           "buyer_message_en": "Hi! The courier needs more address details. Could you confirm the full delivery address and a nearby landmark?",
+                           "buyer_message_ur": "السلام علیکم! کوریئر کو آپ کا مکمل پتہ درکار ہے۔ براہ کرم پورا پتہ اور قریبی نشانی بتا دیں۔"}
+        if status == "customer refused":
+            return base | {"next_step": "ask_buyer_and_query_courier", "priority": "high",
+                           "contradiction": "The refusal scan has no contact evidence." + (" The seller note may contradict it." if note else ""),
+                           "reasoning": "A refusal scan is unverified. Confirm with the buyer and ask the courier for attempt evidence.",
+                           "uncertain": ["Whether the buyer was actually contacted", "Whether the buyer still wants the order"],
+                           "buyer_message_en": "Hi! The courier marked your parcel as refused. Could you confirm whether you still want the order and when you're available?",
+                           "buyer_message_ur": "السلام علیکم! کوریئر نے آپ کا پارسل 'انکار' درج کیا ہے۔ کیا آپ اب بھی آرڈر چاہتے ہیں؟ آپ کب دستیاب ہوں گے؟",
+                           "courier_message": "Please share the call log or attempt evidence for this refusal, and hold the parcel while we confirm with the buyer."}
+        return base | {"next_step": "ask_buyer", "reasoning": "The buyer was not reached. Ask when they are available before requesting another attempt.",
+                       "uncertain": ["Whether the rider called the buyer", "A time the buyer will be available"],
+                       "buyer_message_en": "Hi! Your delivery was unsuccessful. Would you still like the order? Please let us know when you're available.",
+                       "buyer_message_ur": "السلام علیکم! آپ کی ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں؟ براہ کرم بتائیں آپ کب دستیاب ہوں گے۔"}
+
+    if stage == "reattempt_requested" and ctx["new_reply"] and last_courier:
+        if re.search(r"deliver|received|done|ho gaya|mil gaya", last_courier, re.I):
+            return base | {"next_step": "close_resolved", "priority": "low", "reasoning": "The courier reported the parcel delivered.", "follow_up_hours": 0}
+        if ctx["attempts"] >= POLICY["max_reattempts"]:
+            return base | {"next_step": "recommend_return", "reasoning": "The re-attempt failed and the policy limit is reached.", "follow_up_hours": 0}
+        return base | {"next_step": "ask_buyer", "priority": "high", "reasoning": "The re-attempt did not succeed. Check with the buyer before trying again.",
+                       "buyer_message_en": "Hi! The courier tried again but couldn't deliver. Do you still want the order, and when are you available?",
+                       "buyer_message_ur": "السلام علیکم! کوریئر نے دوبارہ کوشش کی مگر ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں اور کب دستیاب ہوں گے؟"}
+
+    if ctx["new_reply"] and last_reply:
+        if NO.search(last_reply) and not YES.search(last_reply.replace("nahi", "")):
+            return base | {"next_step": "recommend_return", "buyer_intent": "cancel", "reasoning": "The buyer said they no longer want the order.",
+                           "courier_message": "The buyer has cancelled. Please return the parcel to origin.", "follow_up_hours": 0}
+        if YES.search(last_reply) and ctx["attempts"] < POLICY["max_reattempts"]:
+            return base | {"next_step": "request_reattempt", "priority": "high", "buyer_intent": "wants_delivery",
+                           "reasoning": "The buyer confirmed they want the parcel. Book a re-attempt within policy.",
+                           "buyer_message_en": "Thank you! We've asked the courier to deliver again.",
+                           "buyer_message_ur": "شکریہ! ہم نے کوریئر کو دوبارہ ڈیلیوری کے لیے کہہ دیا ہے۔",
+                           "courier_message": f"The buyer confirmed they want parcel {ctx['tracking_ref']}. Buyer's reply: \"{last_reply[:160]}\". Please schedule a re-attempt."}
+        return base | {"next_step": "ask_buyer", "buyer_intent": "unclear", "reasoning": "The buyer's reply is unclear. Ask a direct question.",
+                       "buyer_message_en": "Thanks for replying! Just to confirm: should we deliver the order again? Please reply yes or no.",
+                       "buyer_message_ur": "جواب کا شکریہ! تصدیق کر دیں: کیا ہم آرڈر دوبارہ بھیج دیں؟ براہ کرم ہاں یا نہیں میں جواب دیں۔"}
+
+    if ctx["follow_up_due"]:
+        if ctx["reminders"] >= POLICY["reminder_limit"]:
+            return base | {"next_step": "wait", "priority": "high",
+                           "reasoning": "Reminder limit reached with no reply. Call the buyer or courier directly before deciding on a return."}
+        if stage in ("awaiting_courier", "reattempt_requested"):
+            return base | {"next_step": "send_reminder", "reasoning": "The follow-up time passed without a courier update.",
+                           "courier_message": f"Following up on parcel {ctx['tracking_ref']}: please share an update on our request."}
+        return base | {"next_step": "send_reminder", "reasoning": "The follow-up time passed without a buyer reply.",
+                       "buyer_message_en": "Hi again! Just checking whether you'd still like your order delivered.",
+                       "buyer_message_ur": "السلام علیکم! یاد دہانی: کیا آپ اب بھی اپنا آرڈر وصول کرنا چاہتے ہیں؟"}
+    return base | {"next_step": "wait", "priority": "low", "reasoning": "Nothing new yet and the follow-up time hasn't arrived."}
+
+# ---------------------------------------------------------------- entry point
+
+
+def analyze(ctx, only=None):
+    """Run the agent on one case context. Always returns a plan with a visible trace."""
+    trace = []
+    if ctx["stage"] not in ALLOWED:
+        return {"source": "rules", "next_step": "none", "action": "Case closed", "trace": [{"step": "Case closed", "detail": "No further action"}]}
+    if enabled():
+        start, last_err = time.monotonic(), None
+        for model in ([only] if only else candidates()[:3]):
+            if time.monotonic() - start > DEADLINE - 10:
+                break
+            attempt = []
             try:
-                msg = json.loads(exc.read()).get("error", {}).get("message", "")
-            except Exception:
-                msg = ""
-            reason = f"HTTP {exc.code}" + (f": {msg[:140]}" if msg else "")
-        else:
-            reason = str(exc)[:140]
-        trace.append({"step": "Fell back to rules", "detail": f"Gemini answer not usable ({reason})"})
-        return fallback | {"source": "rules", "priority": "high" if fallback.get("flag") else "medium", "trace": trace}
+                t0 = time.monotonic()
+                raw = run_loop(model, ctx, attempt, start + DEADLINE)
+                plan, checks = guard(raw, ctx, "gemini", model)
+                log(f"{model}: plan in {time.monotonic() - t0:.1f}s, {len(attempt)} steps")
+                _working["model"] = model
+                trace += [{"step": "Agent started", "detail": f"{model} working stage “{STAGES[ctx['stage']]}”"}] + attempt
+                trace += [{"step": "Guardrail", "detail": c, "tool": "guard"} for c in checks]
+                return plan | {"trace": trace}
+            except urllib.error.HTTPError as exc:
+                try:
+                    msg = json.loads(exc.read()).get("error", {}).get("message", "")
+                except Exception:
+                    msg = ""
+                last_err = f"{model}: HTTP {exc.code}" + (f" ({msg[:100]})" if msg else "")
+                log(last_err)
+                if exc.code not in (404, 429, 500, 503):
+                    break
+            except AgentError as exc:
+                last_err = f"{model}: plan rejected ({exc})"
+                log(last_err)
+                trace += attempt + [{"step": "Guardrail blocked plan", "detail": str(exc), "tool": "guard", "warn": True}]
+                break
+            except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                last_err = f"{model}: {type(exc).__name__}"
+                log(last_err)
+        trace.append({"step": "Switched to rule planner", "detail": last_err or "Gemini unavailable", "warn": True})
+    else:
+        trace.append({"step": "Rule planner", "detail": "No GEMINI_API_KEY set", "warn": True})
+    plan, checks = guard(rules_plan(ctx), ctx, "rules")
+    trace += [{"step": "Guardrail", "detail": c, "tool": "guard"} for c in checks]
+    return plan | {"trace": trace}
