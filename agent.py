@@ -7,6 +7,7 @@ guardrails check every answer, and the rule-based templates take over if Gemini 
 unavailable or returns something unusable. Nothing is ever sent: a seller approves.
 """
 import json
+import re
 import os
 import urllib.error
 import urllib.request
@@ -86,31 +87,52 @@ def discover_models():
         return []
     names = [m["name"].removeprefix("models/") for m in data.get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
-    flash = [n for n in names if "flash" in n and "image" not in n and "tts" not in n and "live" not in n]
-    return sorted(flash, key=lambda n: ("lite" in n, "preview" in n or "exp" in n, n), reverse=False)
+    return [n for n in names if "flash" in n and not any(x in n for x in ("image", "tts", "live", "audio"))]
+
+
+def _rank(name):
+    """Stable full Flash first, newest version first; then -latest; previews, omni and lite last."""
+    nums = re.findall(r"\d+(?:\.\d+)?", name)
+    version = float(nums[0]) if nums else 0.0
+    return ("lite" in name, "preview" in name or "exp" in name, "omni" in name,
+            "latest" in name, -version)
 
 
 def candidates():
     if _working["model"]:
-        return [_working["model"]]
-    seen, out = set(), []
-    for m in ([PREFERRED] if PREFERRED else []) + FALLBACK_MODELS + discover_models():
-        if m and m not in seen:
-            seen.add(m); out.append(m)
-    return out
+        return [_working["model"]] + [m for m in _candidate_list() if m != _working["model"]]
+    return _candidate_list()
+
+
+_cache = {"list": None}
+
+
+def _candidate_list():
+    if _cache["list"] is None:
+        found = sorted(discover_models(), key=_rank) or FALLBACK_MODELS
+        _cache["list"] = list(dict.fromkeys(([PREFERRED] if PREFERRED else []) + found))
+    return _cache["list"]
+
+
+RETRYABLE = {404, 429, 500, 503}
+MAX_ATTEMPTS = 4
 
 
 def call_gemini(status, note):
-    """Returns (parsed_json, model_used). Moves to the next model on 404."""
+    """Returns (parsed_json, model_used). Moves to the next model when one is missing or overloaded."""
     last = None
-    for model in candidates():
+    for model in candidates()[:MAX_ATTEMPTS]:
         try:
             result = _call_model(model, status, note)
             _working["model"] = model
             return result, model
         except urllib.error.HTTPError as exc:
-            if exc.code != 404:
+            if exc.code not in RETRYABLE:
                 raise
+            if _working["model"] == model:
+                _working["model"] = None
+            last = exc
+        except (TimeoutError, urllib.error.URLError) as exc:
             last = exc
     raise last or ValueError("no Gemini model available for this key")
 
@@ -127,7 +149,7 @@ def _call_model(model, status, note):
         API.format(model), data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key()},
     )
-    with urllib.request.urlopen(req, timeout=25) as res:
+    with urllib.request.urlopen(req, timeout=20) as res:
         data = json.load(res)
     text = data["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(text)
