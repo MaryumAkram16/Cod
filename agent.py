@@ -11,8 +11,14 @@ import os
 import urllib.error
 import urllib.request
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+API = BASE + "/models/{}:generateContent"
+PREFERRED = os.environ.get("GEMINI_MODEL", "")
+# Tried in order after GEMINI_MODEL; the first one the key can use is remembered.
+FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-3-flash-preview",
+                   "gemini-2.5-flash", "gemini-flash-lite-latest"]
+MODEL = PREFERRED or "auto"
+_working = {"model": None}
 
 NEXT_STEPS = {
     "ask_buyer": "Ask the buyer",
@@ -66,7 +72,50 @@ def enabled():
     return bool(api_key())
 
 
+def _get(url):
+    req = urllib.request.Request(url, headers={"x-goog-api-key": api_key()})
+    with urllib.request.urlopen(req, timeout=15) as res:
+        return json.load(res)
+
+
+def discover_models():
+    """Ask Google which Flash models this key can call with generateContent."""
+    try:
+        data = _get(BASE + "/models?pageSize=200")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return []
+    names = [m["name"].removeprefix("models/") for m in data.get("models", [])
+             if "generateContent" in m.get("supportedGenerationMethods", [])]
+    flash = [n for n in names if "flash" in n and "image" not in n and "tts" not in n and "live" not in n]
+    return sorted(flash, key=lambda n: ("lite" in n, "preview" in n or "exp" in n, n), reverse=False)
+
+
+def candidates():
+    if _working["model"]:
+        return [_working["model"]]
+    seen, out = set(), []
+    for m in ([PREFERRED] if PREFERRED else []) + FALLBACK_MODELS + discover_models():
+        if m and m not in seen:
+            seen.add(m); out.append(m)
+    return out
+
+
 def call_gemini(status, note):
+    """Returns (parsed_json, model_used). Moves to the next model on 404."""
+    last = None
+    for model in candidates():
+        try:
+            result = _call_model(model, status, note)
+            _working["model"] = model
+            return result, model
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            last = exc
+    raise last or ValueError("no Gemini model available for this key")
+
+
+def _call_model(model, status, note):
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"role": "user", "parts": [{"text": json.dumps(
@@ -75,7 +124,7 @@ def call_gemini(status, note):
                              "responseSchema": SCHEMA, "temperature": 0.2},
     }
     req = urllib.request.Request(
-        API.format(MODEL), data=json.dumps(body).encode(), method="POST",
+        API.format(model), data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key()},
     )
     with urllib.request.urlopen(req, timeout=25) as res:
@@ -88,7 +137,7 @@ def _clean(value, limit):
     return " ".join(str(value or "").split())[:limit]
 
 
-def guard(raw, status):
+def guard(raw, status, model=MODEL):
     """Deterministic checks on the model's answer. Returns (result, checks) or raises ValueError."""
     checks = []
     step = raw.get("next_step")
@@ -114,7 +163,7 @@ def guard(raw, status):
     contradiction = _clean(raw.get("contradiction"), 300)
     return {
         "source": "gemini",
-        "model": MODEL,
+        "model": model,
         "next_step": step,
         "action": NEXT_STEPS[step],
         "priority": priority,
@@ -135,12 +184,19 @@ def analyze(status, note, fallback):
         trace.append({"step": "Gemini skipped", "detail": "No GEMINI_API_KEY set: using rule templates"})
         return fallback | {"source": "rules", "priority": "high" if fallback.get("flag") else "medium", "trace": trace}
     try:
-        raw = call_gemini(status, note)
-        trace.append({"step": "Gemini analysed the case", "detail": f"{MODEL} returned facts, uncertainty, next step and drafts"})
-        result, checks = guard(raw, status)
+        raw, model = call_gemini(status, note)
+        trace.append({"step": "Gemini analysed the case", "detail": f"{model} returned facts, uncertainty, next step and drafts"})
+        result, checks = guard(raw, status, model)
         trace += [{"step": "Guardrail", "detail": c} for c in checks]
         return result | {"trace": trace}
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError) as exc:
-        reason = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else str(exc)[:120]
+        if isinstance(exc, urllib.error.HTTPError):
+            try:
+                msg = json.loads(exc.read()).get("error", {}).get("message", "")
+            except Exception:
+                msg = ""
+            reason = f"HTTP {exc.code}" + (f": {msg[:140]}" if msg else "")
+        else:
+            reason = str(exc)[:140]
         trace.append({"step": "Fell back to rules", "detail": f"Gemini answer not usable ({reason})"})
         return fallback | {"source": "rules", "priority": "high" if fallback.get("flag") else "medium", "trace": trace}
