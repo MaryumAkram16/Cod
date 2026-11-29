@@ -8,6 +8,8 @@ unavailable or returns something unusable. Nothing is ever sent: a seller approv
 """
 import json
 import re
+import sys
+import time
 import os
 import urllib.error
 import urllib.request
@@ -118,26 +120,40 @@ RETRYABLE = {404, 429, 500, 503}
 MAX_ATTEMPTS = 4
 
 
-def call_gemini(status, note):
+DEADLINE = 45  # seconds for all attempts together
+
+
+def log(msg):
+    print(f"[agent] {msg}", file=sys.stderr, flush=True)
+
+
+def call_gemini(status, note, only=None):
     """Returns (parsed_json, model_used). Moves to the next model when one is missing or overloaded."""
-    last = None
-    for model in candidates()[:MAX_ATTEMPTS]:
+    last, start = None, time.monotonic()
+    for model in ([only] if only else candidates()[:MAX_ATTEMPTS]):
+        left = DEADLINE - (time.monotonic() - start)
+        if left < 5:
+            break
+        t0 = time.monotonic()
         try:
-            result = _call_model(model, status, note)
+            result = _call_model(model, status, note, timeout=min(30, left))
+            log(f"{model}: ok in {time.monotonic() - t0:.1f}s")
             _working["model"] = model
             return result, model
         except urllib.error.HTTPError as exc:
+            log(f"{model}: HTTP {exc.code} after {time.monotonic() - t0:.1f}s")
             if exc.code not in RETRYABLE:
                 raise
             if _working["model"] == model:
                 _working["model"] = None
             last = exc
         except (TimeoutError, urllib.error.URLError) as exc:
+            log(f"{model}: {type(exc).__name__} after {time.monotonic() - t0:.1f}s")
             last = exc
     raise last or ValueError("no Gemini model available for this key")
 
 
-def _call_model(model, status, note):
+def _call_model(model, status, note, timeout=20):
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"role": "user", "parts": [{"text": json.dumps(
@@ -149,7 +165,7 @@ def _call_model(model, status, note):
         API.format(model), data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key()},
     )
-    with urllib.request.urlopen(req, timeout=20) as res:
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         data = json.load(res)
     text = data["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(text)
@@ -199,14 +215,14 @@ def guard(raw, status, model=MODEL):
     }, checks
 
 
-def analyze(status, note, fallback):
+def analyze(status, note, fallback, only=None):
     """Run the agent on one case. `fallback` is the rule-based recommendation."""
     trace = [{"step": "Read evidence", "detail": f"Courier status “{status}”" + (" plus seller note" if note else ", no seller note")}]
     if not enabled():
         trace.append({"step": "Gemini skipped", "detail": "No GEMINI_API_KEY set: using rule templates"})
         return fallback | {"source": "rules", "priority": "high" if fallback.get("flag") else "medium", "trace": trace}
     try:
-        raw, model = call_gemini(status, note)
+        raw, model = call_gemini(status, note, only)
         trace.append({"step": "Gemini analysed the case", "detail": f"{model} returned facts, uncertainty, next step and drafts"})
         result, checks = guard(raw, status, model)
         trace += [{"step": "Guardrail", "detail": c} for c in checks]

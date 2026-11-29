@@ -172,10 +172,10 @@ def agent_status(check: bool = False):
 
 
 @app.get("/api/agent/selftest")
-def agent_selftest():
-    """Runs the agent on one synthetic case without saving anything."""
+def agent_selftest(model: str | None = None):
+    """Runs the agent on one synthetic case without saving anything. ?model= tests one model."""
     status, note = "Customer refused", "Buyer asked for delivery on Friday."
-    return agent.analyze(status, note, recommendation(status, note))
+    return agent.analyze(status, note, recommendation(status, note), only=model)
 
 
 @app.post("/api/cases/{case_id}/analyze")
