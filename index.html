@@ -4,185 +4,327 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COD Resolve</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&family=Noto+Nastaliq+Urdu:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root {
-  --bg:#f3f5f4; --panel:#fff; --ink:#14231d; --muted:#5b6b64; --line:#dde4e0;
-  --brand:#0b6b50; --brand-ink:#fff; --brand-soft:#e3f1ec;
-  --warn:#9a5b00; --warn-soft:#fff3dc; --done:#2c5d9e; --done-soft:#e6eefa;
-  font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg);
+  --bg:#f4f6f5; --panel:#ffffff; --panel-2:#f8faf9; --ink:#0f1f19; --muted:#5f6f68; --faint:#8a9891; --line:#e2e8e5;
+  --brand:#0a7a5a; --brand-2:#14b37f; --brand-ink:#ffffff; --brand-soft:#e4f4ee;
+  --warn:#a35f00; --warn-soft:#fff4de; --danger:#c2412d; --danger-soft:#fdecea; --info:#2f5fa7; --info-soft:#e8f0fb;
+  --bubble:#d9fdd3; --bubble-ink:#0b1a12; --chat-bg:#efeae2;
+  --shadow:0 1px 2px rgba(16,40,30,.05), 0 4px 16px rgba(16,40,30,.06);
+  --radius:14px;
+  font:15px/1.55 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg:#0f1513; --panel:#17201c; --ink:#e4ece8; --muted:#94a59d; --line:#2a3530;
-    --brand:#3fb68e; --brand-ink:#08130f; --brand-soft:#173329; --warn:#f0b54a; --warn-soft:#33270f;
-    --done:#8fb4ee; --done-soft:#1a2638; }
+  :root { --bg:#0b110f; --panel:#121a17; --panel-2:#16201c; --ink:#e6eeea; --muted:#9aaba3; --faint:#6e7f77; --line:#24302b;
+    --brand:#2fc28f; --brand-2:#5ee0b0; --brand-ink:#05140e; --brand-soft:#14302a;
+    --warn:#f2b552; --warn-soft:#2f2410; --danger:#ff8a75; --danger-soft:#33171290; --info:#8db4f0; --info-soft:#17233a;
+    --bubble:#144d37; --bubble-ink:#e6f5ec; --chat-bg:#0f1714; --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.35); }
 }
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); }
+body { margin:0; background:var(--bg); min-height:100vh; }
 h1,h2,h3,p { margin:0; }
 button,input,textarea { font:inherit; color:inherit; }
 a { color:var(--brand); }
-.top { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.9rem 1.25rem; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
-.brand { display:flex; align-items:center; gap:.6rem; }
-.logo { width:32px; height:32px; border-radius:8px; background:var(--brand); color:var(--brand-ink); display:grid; place-items:center; font-weight:700; }
-.brand h1 { font-size:1.1rem; } .brand p { font-size:.8rem; color:var(--muted); }
-.actions { display:flex; gap:.5rem; flex-wrap:wrap; }
-.btn { border:1px solid var(--line); background:var(--panel); padding:.5rem .85rem; border-radius:8px; cursor:pointer; text-decoration:none; color:var(--ink); display:inline-flex; align-items:center; gap:.35rem; }
+svg { flex:none; }
+.mono { font-family:"JetBrains Mono", ui-monospace, monospace; }
+.ur { font-family:"Noto Nastaliq Urdu", serif; line-height:2.1; }
+
+/* top bar */
+.top { position:sticky; top:0; z-index:20; display:flex; align-items:center; justify-content:space-between; gap:1rem;
+  padding:.75rem clamp(1rem,3vw,2rem); background:color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.brand { display:flex; align-items:center; gap:.7rem; }
+.logo { width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,var(--brand),var(--brand-2)); color:#fff; display:grid; place-items:center; box-shadow:0 4px 12px color-mix(in srgb,var(--brand) 35%,transparent); }
+.brand h1 { font-size:1.05rem; font-weight:800; letter-spacing:-.01em; }
+.brand p { font-size:.78rem; color:var(--muted); }
+.actions { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+.agent-pill { display:inline-flex; align-items:center; gap:.45rem; font-size:.8rem; font-weight:600; padding:.35rem .7rem; border-radius:99px; background:var(--panel-2); border:1px solid var(--line); color:var(--muted); }
+.agent-pill i { width:8px; height:8px; border-radius:50%; background:var(--faint); }
+.agent-pill.on { color:var(--brand); border-color:color-mix(in srgb,var(--brand) 40%,var(--line)); background:var(--brand-soft); }
+.agent-pill.on i { background:var(--brand-2); box-shadow:0 0 0 3px color-mix(in srgb,var(--brand-2) 30%,transparent); animation:pulse 2s infinite; }
+@keyframes pulse { 50% { box-shadow:0 0 0 6px transparent; } }
+.btn { border:1px solid var(--line); background:var(--panel); padding:.5rem .9rem; border-radius:10px; cursor:pointer; text-decoration:none; color:var(--ink);
+  display:inline-flex; align-items:center; gap:.45rem; font-weight:600; font-size:.88rem; transition:transform .08s, background .15s, border-color .15s; }
+.btn:hover { border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); }
+.btn:active { transform:translateY(1px); }
 .btn.primary { background:var(--brand); border-color:var(--brand); color:var(--brand-ink); }
+.btn.primary:hover { background:color-mix(in srgb,var(--brand) 88%,#000); }
+.btn.ghost { background:transparent; }
+.btn.sm { padding:.3rem .65rem; font-size:.8rem; border-radius:8px; }
 .btn:disabled { opacity:.55; cursor:not-allowed; }
-.btn:focus-visible, textarea:focus-visible, input:focus-visible, .case:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
-main { max-width:1200px; margin:0 auto; padding:1.25rem; display:grid; gap:1rem; }
-.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:.75rem; }
-.stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem; }
-.stat b { display:block; font-size:1.6rem; font-variant-numeric:tabular-nums; }
-.stat span { color:var(--muted); font-size:.85rem; }
-.drop { border:2px dashed var(--line); border-radius:10px; padding:1rem; display:flex; align-items:center; gap:1rem; flex-wrap:wrap; background:var(--panel); }
-.drop.over { border-color:var(--brand); background:var(--brand-soft); }
-.drop p { flex:1; min-width:200px; color:var(--muted); }
-#status { font-size:.9rem; color:var(--muted); min-height:1.3em; }
-#status.err { color:#c0392b; }
-.work { display:grid; grid-template-columns:340px 1fr; gap:1rem; align-items:start; }
-.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
-.queue-head { padding:.8rem; border-bottom:1px solid var(--line); display:grid; gap:.6rem; }
-.tabs { display:flex; gap:.25rem; }
-.tabs button { flex:1; border:1px solid var(--line); background:transparent; border-radius:6px; padding:.35rem; cursor:pointer; font-size:.85rem; }
-.tabs button[aria-pressed="true"] { background:var(--brand-soft); border-color:var(--brand); color:var(--brand); font-weight:600; }
-.search { width:100%; padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
-.list { max-height:62vh; overflow:auto; }
-.case { display:block; width:100%; text-align:left; border:0; border-bottom:1px solid var(--line); background:transparent; padding:.75rem .9rem; cursor:pointer; }
-.case:hover { background:var(--bg); }
-.case[aria-current="true"] { background:var(--brand-soft); box-shadow:inset 3px 0 0 var(--brand); }
-.case .row { display:flex; justify-content:space-between; gap:.5rem; align-items:center; }
-.case small { color:var(--muted); display:block; margin-top:.15rem; }
-.pill { font-size:.72rem; padding:.1rem .5rem; border-radius:99px; white-space:nowrap; font-weight:600; }
+:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+
+main { max-width:1280px; margin:0 auto; padding:1.25rem clamp(1rem,3vw,2rem) 2rem; display:grid; gap:1.1rem; }
+
+/* pipeline hero */
+.hero { position:relative; overflow:hidden; border-radius:var(--radius); padding:1.25rem 1.4rem; color:#eafff6;
+  background:radial-gradient(120% 140% at 0% 0%, #13a374 0%, #0a6b4f 45%, #08362a 100%); box-shadow:var(--shadow); }
+.hero::after { content:""; position:absolute; inset:auto -60px -80px auto; width:260px; height:260px; border-radius:50%; background:rgba(255,255,255,.06); }
+.hero-top { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; align-items:end; margin-bottom:1rem; }
+.hero h2 { font-size:clamp(1.2rem,2.4vw,1.55rem); font-weight:800; letter-spacing:-.02em; }
+.hero p { color:#bfeedd; font-size:.9rem; max-width:620px; }
+.pipe { display:grid; grid-template-columns:repeat(4,1fr); gap:.6rem; position:relative; z-index:1; }
+.pipe div { background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.14); border-radius:12px; padding:.7rem .8rem; display:flex; gap:.6rem; align-items:flex-start; }
+.pipe b { display:block; font-size:.88rem; }
+.pipe span { font-size:.78rem; color:#bfeedd; }
+.pipe em { font-style:normal; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; background:rgba(255,255,255,.16); font-weight:800; font-size:.8rem; }
+
+/* stats */
+.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:.8rem; }
+.stat { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:.9rem 1rem; display:flex; gap:.8rem; align-items:center; box-shadow:var(--shadow); }
+.stat .ic { width:40px; height:40px; border-radius:11px; display:grid; place-items:center; }
+.stat b { display:block; font-size:1.55rem; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+.stat span { color:var(--muted); font-size:.8rem; }
+.ic.g { background:var(--brand-soft); color:var(--brand); } .ic.w { background:var(--warn-soft); color:var(--warn); }
+.ic.r { background:var(--danger-soft); color:var(--danger); } .ic.b { background:var(--info-soft); color:var(--info); }
+
+/* import */
+.drop { border:1.5px dashed color-mix(in srgb,var(--brand) 35%,var(--line)); border-radius:var(--radius); padding:.85rem 1rem; display:flex; align-items:center; gap:.9rem; flex-wrap:wrap; background:var(--panel); cursor:pointer; transition:background .15s,border-color .15s; }
+.drop:hover, .drop.over { border-color:var(--brand); background:var(--brand-soft); }
+.drop .ic { width:38px; height:38px; border-radius:10px; display:grid; place-items:center; background:var(--brand-soft); color:var(--brand); }
+.drop p { flex:1; min-width:220px; color:var(--muted); font-size:.88rem; }
+.drop p strong { color:var(--ink); }
+.drop input { position:absolute; width:1px; height:1px; opacity:0; }
+
+/* workspace */
+.work { display:grid; grid-template-columns:360px 1fr; gap:1.1rem; align-items:start; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
+.queue { position:sticky; top:76px; overflow:hidden; }
+.queue-head { padding:.9rem; border-bottom:1px solid var(--line); display:grid; gap:.65rem; }
+.queue-head h2 { font-size:.95rem; font-weight:700; display:flex; justify-content:space-between; align-items:center; }
+.tabs { display:flex; gap:.25rem; background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:.2rem; }
+.tabs button { flex:1; border:0; background:transparent; border-radius:8px; padding:.35rem; cursor:pointer; font-size:.82rem; font-weight:600; color:var(--muted); display:flex; justify-content:center; gap:.35rem; align-items:center; }
+.tabs button[aria-pressed="true"] { background:var(--panel); color:var(--ink); box-shadow:var(--shadow); }
+.tabs small { font-size:.7rem; background:var(--line); color:var(--muted); padding:0 .4rem; border-radius:99px; }
+.search { position:relative; }
+.search svg { position:absolute; left:.6rem; top:50%; transform:translateY(-50%); color:var(--faint); }
+.search input { width:100%; padding:.5rem .6rem .5rem 2rem; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); }
+.list { max-height:calc(100vh - 290px); min-height:180px; overflow:auto; padding:.4rem; }
+.case { display:grid; grid-template-columns:10px 1fr auto; gap:.65rem; align-items:start; width:100%; text-align:left; border:1px solid transparent; background:transparent; padding:.7rem .75rem; border-radius:11px; cursor:pointer; transition:background .12s; }
+.case:hover { background:var(--panel-2); }
+.case[aria-current="true"] { background:var(--brand-soft); border-color:color-mix(in srgb,var(--brand) 30%,transparent); }
+.dot { width:10px; height:10px; border-radius:50%; margin-top:.4rem; background:var(--faint); }
+.dot.high { background:var(--danger); box-shadow:0 0 0 3px color-mix(in srgb,var(--danger) 18%,transparent); }
+.dot.medium { background:var(--warn); } .dot.low { background:var(--faint); } .dot.done { background:var(--info); }
+.case strong { font-size:.9rem; }
+.case small { color:var(--muted); display:block; font-size:.78rem; margin-top:.1rem; }
+.pill { font-size:.7rem; padding:.15rem .55rem; border-radius:99px; white-space:nowrap; font-weight:700; }
 .pill.pending { background:var(--warn-soft); color:var(--warn); }
-.pill.done { background:var(--done-soft); color:var(--done); }
-.empty { padding:2rem 1rem; text-align:center; color:var(--muted); }
-.detail { padding:1.25rem; display:grid; gap:1.1rem; }
+.pill.done { background:var(--info-soft); color:var(--info); }
+.pill.flagged { background:var(--danger-soft); color:var(--danger); }
+.pill.ai { background:var(--brand-soft); color:var(--brand); }
+.empty { padding:2.5rem 1.25rem; text-align:center; color:var(--muted); display:grid; gap:.8rem; justify-items:center; }
+.empty .big { width:64px; height:64px; border-radius:18px; display:grid; place-items:center; background:var(--brand-soft); color:var(--brand); }
+.empty h3 { color:var(--ink); font-size:1.05rem; }
+
+/* detail */
+.detail { padding:1.3rem; display:grid; gap:1.1rem; }
 .detail-head { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; align-items:start; }
-.detail-head h2 { font-size:1.3rem; }
-.detail-head small { color:var(--muted); }
-.flag { background:var(--warn-soft); color:var(--warn); border-radius:8px; padding:.6rem .8rem; font-size:.9rem; }
-.facts { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; }
-.facts div { border:1px solid var(--line); border-radius:8px; padding:.75rem; }
-.facts h3, .label { font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin-bottom:.35rem; }
-.facts ul { margin:0; padding-left:1.1rem; overflow-wrap:anywhere; }
-.next { border-left:3px solid var(--brand); padding-left:.8rem; }
-.next b { display:block; }
-.next p { color:var(--muted); }
-.drafts { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; }
-.draft { display:grid; gap:.4rem; }
-.draft-head { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
-.lang { display:flex; gap:.2rem; }
-.lang button { border:1px solid var(--line); background:transparent; border-radius:5px; padding:.1rem .45rem; font-size:.78rem; cursor:pointer; }
-.lang button[aria-pressed="true"] { background:var(--brand); border-color:var(--brand); color:var(--brand-ink); }
-textarea { width:100%; padding:.6rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); resize:vertical; min-height:110px; }
-textarea[dir="rtl"] { font-size:1.05rem; }
-textarea[readonly] { opacity:.8; }
-.approve-row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
-.note { font-size:.82rem; color:var(--muted); }
-.log { border-top:1px solid var(--line); padding-top:.9rem; }
-.log ol { margin:0; padding-left:1.1rem; color:var(--muted); font-size:.9rem; }
-.agent { border:1px solid var(--line); border-radius:10px; padding:.85rem 1rem; background:linear-gradient(135deg,var(--brand-soft),transparent 70%); display:grid; gap:.6rem; }
+.detail-head h2 { font-size:1.45rem; font-weight:800; letter-spacing:-.02em; }
+.detail-head small { color:var(--muted); font-size:.82rem; }
+.chips { display:flex; gap:.4rem; flex-wrap:wrap; }
+.agent { border-radius:12px; padding:1rem 1.1rem; border:1px solid color-mix(in srgb,var(--brand) 25%,var(--line));
+  background:linear-gradient(135deg,var(--brand-soft),var(--panel) 75%); display:grid; gap:.75rem; }
 .agent-head { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; }
-.agent-head strong { display:flex; align-items:center; gap:.45rem; }
-.src { font-size:.72rem; font-weight:700; padding:.1rem .5rem; border-radius:99px; background:var(--brand); color:var(--brand-ink); }
+.agent-head strong { display:flex; align-items:center; gap:.5rem; font-size:.95rem; }
+.agent-head .bot { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:var(--brand); color:var(--brand-ink); }
+.src { font-size:.7rem; font-weight:700; padding:.12rem .55rem; border-radius:99px; background:var(--brand); color:var(--brand-ink); }
 .src.rules { background:var(--line); color:var(--ink); }
-.trace { list-style:none; margin:0; padding:0; display:grid; gap:.3rem; font-size:.85rem; }
-.trace li { display:grid; grid-template-columns:1.2rem 1fr; gap:.4rem; }
-.trace li::before { content:"✓"; color:var(--brand); font-weight:700; }
-.trace li.warn::before { content:"!"; color:var(--warn); }
+.prio { font-size:.7rem; font-weight:800; text-transform:uppercase; letter-spacing:.05em; }
+.prio.high { color:var(--danger); } .prio.medium { color:var(--warn); } .prio.low { color:var(--muted); }
+.trace { list-style:none; margin:0; padding:0; display:grid; gap:0; font-size:.84rem; }
+.trace li { display:grid; grid-template-columns:22px 1fr; gap:.55rem; position:relative; padding-bottom:.55rem; animation:in .35s both; }
+.trace li:not(:last-child)::after { content:""; position:absolute; left:10px; top:22px; bottom:0; width:2px; background:color-mix(in srgb,var(--brand) 25%,transparent); }
+.trace li::before { content:"✓"; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; font-size:.7rem; font-weight:800; background:var(--brand); color:var(--brand-ink); }
+.trace li.warn::before { content:"!"; background:var(--warn); color:#fff; }
 .trace b { font-weight:600; } .trace span { color:var(--muted); }
-.prio { font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
-.prio.high { color:#c0392b; } .prio.medium { color:var(--warn); } .prio.low { color:var(--muted); }
-.chip { font-size:.78rem; color:var(--muted); align-self:center; }
+@keyframes in { from { opacity:0; transform:translateY(4px); } }
+.flag { background:var(--danger-soft); color:var(--danger); border-radius:11px; padding:.7rem .9rem; font-size:.88rem; display:flex; gap:.6rem; align-items:flex-start; font-weight:500; }
+.facts { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
+.facts > div { border:1px solid var(--line); border-radius:12px; padding:.85rem .95rem; background:var(--panel-2); }
+.label { display:flex; align-items:center; gap:.4rem; font-size:.7rem; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); font-weight:700; margin-bottom:.45rem; }
+.facts ul { margin:0; padding:0; list-style:none; display:grid; gap:.35rem; overflow-wrap:anywhere; font-size:.9rem; }
+.facts ul li { padding-left:1.1rem; position:relative; }
+.facts .k li::before { content:""; position:absolute; left:0; top:.55em; width:7px; height:7px; border-radius:50%; background:var(--brand); }
+.facts .u li::before { content:"?"; position:absolute; left:0; top:0; font-weight:800; color:var(--warn); font-size:.85rem; }
+.next { display:flex; gap:.8rem; align-items:flex-start; border-radius:12px; padding:.9rem 1rem; background:var(--panel-2); border:1px solid var(--line); border-left:4px solid var(--brand); }
+.next b { display:block; font-size:1rem; }
+.next p { color:var(--muted); font-size:.88rem; }
+.drafts { display:grid; grid-template-columns:1.1fr 1fr; gap:.9rem; }
+.draft { display:grid; gap:.5rem; align-content:start; }
+.draft-head { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+.draft-head .label { margin:0; }
+.lang { display:flex; background:var(--panel-2); border:1px solid var(--line); border-radius:8px; padding:.15rem; }
+.lang button { border:0; background:transparent; border-radius:6px; padding:.12rem .55rem; font-size:.78rem; cursor:pointer; font-weight:600; color:var(--muted); }
+.lang button[aria-pressed="true"] { background:var(--brand); color:var(--brand-ink); }
+.chat { border-radius:12px; background:var(--chat-bg); padding:.8rem; border:1px solid var(--line);
+  background-image:radial-gradient(color-mix(in srgb,var(--ink) 6%,transparent) 1px, transparent 1px); background-size:14px 14px; }
+.chat-top { display:flex; align-items:center; gap:.5rem; font-size:.78rem; color:var(--muted); margin-bottom:.55rem; }
+.chat-top i { width:24px; height:24px; border-radius:50%; background:var(--faint); display:grid; place-items:center; color:#fff; font-style:normal; font-size:.7rem; font-weight:700; }
+.bubble { margin-left:auto; max-width:94%; background:var(--bubble); color:var(--bubble-ink); border-radius:12px 12px 2px 12px; padding:.15rem .2rem .3rem; box-shadow:0 1px 1px rgba(0,0,0,.08); }
+.bubble textarea { border:0; background:transparent; min-height:96px; color:inherit; }
+.bubble .meta { text-align:right; font-size:.68rem; opacity:.65; padding:0 .5rem; }
+textarea { width:100%; padding:.6rem .7rem; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); resize:vertical; min-height:120px; }
+textarea:focus-visible { outline:2px solid var(--brand); outline-offset:0; }
+textarea[dir="rtl"] { font-family:"Noto Nastaliq Urdu", serif; line-height:2.1; font-size:1rem; }
+textarea[readonly] { opacity:.85; }
+.courier { border:1px solid var(--line); border-radius:12px; padding:.8rem; background:var(--panel-2); display:grid; gap:.45rem; }
+.courier textarea { background:var(--panel); min-height:132px; }
+.approve-row { grid-column:1/-1; display:flex; gap:.8rem; align-items:center; flex-wrap:wrap; padding:.85rem 1rem; border-radius:12px; background:var(--panel-2); border:1px solid var(--line); }
+.approve-row .note { flex:1; min-width:200px; font-size:.82rem; color:var(--muted); display:flex; gap:.45rem; align-items:center; }
+.log { border-top:1px solid var(--line); padding-top:1rem; }
+.log ol { margin:0; padding:0; list-style:none; display:grid; gap:.4rem; font-size:.84rem; color:var(--muted); }
+.log li { display:flex; gap:.55rem; align-items:baseline; }
+.log li::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--line); border:2px solid var(--faint); flex:none; transform:translateY(-1px); }
+
 .spin { display:inline-block; width:.9em; height:.9em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sp .7s linear infinite; vertical-align:-2px; }
 @keyframes sp { to { transform:rotate(360deg); } }
-footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
-@media (max-width:820px) {
+.toast { position:fixed; left:50%; bottom:1.25rem; transform:translate(-50%,20px); opacity:0; pointer-events:none; z-index:50;
+  background:var(--ink); color:var(--bg); padding:.6rem 1rem; border-radius:10px; font-size:.88rem; font-weight:500; box-shadow:0 10px 30px rgba(0,0,0,.25); transition:all .25s; max-width:calc(100% - 2rem); }
+.toast.show { opacity:1; transform:translate(-50%,0); }
+.toast.err { background:var(--danger); color:#fff; }
+footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem 1.5rem; }
+
+@media (max-width:1000px) { .stats { grid-template-columns:repeat(2,1fr); } .pipe { grid-template-columns:repeat(2,1fr); } }
+@media (max-width:860px) {
   .work, .facts, .drafts { grid-template-columns:1fr; }
-  .list { max-height:40vh; }
+  .queue { position:static; }
+  .list { max-height:42vh; }
+}
+@media (max-width:520px) {
+  .pipe { grid-template-columns:1fr; }
+  .actions .btn span.hide-sm { display:none; }
+  .detail { padding:1rem; }
 }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4M4 4h12l-2 4 2 4H4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 5.6L19 9.5l-5.2 1.9L12 17l-1.8-5.6L5 9.5l5.2-1.9zM19 15l.9 2.6L22 18.5l-2.1.9L19 22l-.9-2.6-2.1-.9 2.1-.9z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</svg>
+
 <header class="top">
-  <div class="brand"><div class="logo" aria-hidden="true">CR</div>
-    <div><h1>COD Resolve</h1><p>Failed-delivery recovery workbench</p></div></div>
+  <div class="brand"><div class="logo" aria-hidden="true"><svg width="20" height="20"><use href="#i-box"/></svg></div>
+    <div><h1>COD Resolve</h1><p>Failed-delivery recovery for COD sellers</p></div></div>
   <div class="actions">
-    <span class="chip" id="agent-chip">Agent: checking…</span>
-    <button class="btn" id="load-sample" type="button">Load demo data</button>
-    <button class="btn" id="run-all" type="button">Run agent on open cases</button>
-    <a class="btn primary" href="/api/export">Export approved CSV</a>
+    <span class="agent-pill" id="agent-chip"><i></i><span>Agent: checking…</span></span>
+    <button class="btn" id="load-sample" type="button"><svg width="16" height="16"><use href="#i-box"/></svg><span>Load demo data</span></button>
+    <button class="btn" id="run-all" type="button"><svg width="16" height="16"><use href="#i-spark"/></svg><span>Run agent<span class="hide-sm"> on open cases</span></span></button>
+    <a class="btn primary" href="/api/export"><svg width="16" height="16"><use href="#i-down"/></svg><span>Export<span class="hide-sm"> approved</span></span></a>
   </div>
 </header>
 
 <main>
-  <section class="stats" aria-label="Summary">
-    <div class="stat"><b id="s-total">0</b><span>Cases in queue</span></div>
-    <div class="stat"><b id="s-pending">0</b><span>Need a decision</span></div>
-    <div class="stat"><b id="s-flag">0</b><span>Flagged unverified</span></div>
-    <div class="stat"><b id="s-done">0</b><span>Follow-ups approved</span></div>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-top">
+      <div><h2 id="hero-title">Turn every failed COD parcel into a clear next step</h2>
+        <p>The case agent reads the courier scan and your note, flags what doesn't add up, and drafts the buyer and courier messages. You stay in control: nothing is sent without your approval.</p></div>
+    </div>
+    <div class="pipe">
+      <div><em>1</em><p><b>Import report</b><span>Courier CSV with status and your note</span></p></div>
+      <div><em>2</em><p><b>Agent analyses</b><span>Facts, doubts, contradictions, priority</span></p></div>
+      <div><em>3</em><p><b>Guardrails check</b><span>Allowed actions only, safe drafts</span></p></div>
+      <div><em>4</em><p><b>You approve</b><span>Edit in English or Urdu, then export</span></p></div>
+    </div>
   </section>
 
-  <section>
-    <label class="drop" id="drop">
-      <p><strong>Import a courier report.</strong> Drop a CSV here or choose a file. Columns: tracking_ref, courier_status, seller_note. <a href="/sample.csv">Sample CSV</a></p>
-      <input type="file" id="file" accept=".csv,text/csv">
-    </label>
-    <p id="status" role="status"></p>
+  <section class="stats" aria-label="Summary">
+    <div class="stat"><div class="ic g"><svg width="20" height="20"><use href="#i-box"/></svg></div><div><b id="s-total">0</b><span>Cases in queue</span></div></div>
+    <div class="stat"><div class="ic w"><svg width="20" height="20"><use href="#i-clock"/></svg></div><div><b id="s-pending">0</b><span>Need a decision</span></div></div>
+    <div class="stat"><div class="ic r"><svg width="20" height="20"><use href="#i-flag"/></svg></div><div><b id="s-flag">0</b><span>Flagged by agent</span></div></div>
+    <div class="stat"><div class="ic b"><svg width="20" height="20"><use href="#i-check"/></svg></div><div><b id="s-done">0</b><span>Follow-ups approved</span></div></div>
   </section>
+
+  <label class="drop" id="drop">
+    <div class="ic"><svg width="20" height="20"><use href="#i-upload"/></svg></div>
+    <p><strong>Import a courier report.</strong> Drop a CSV here or click to choose. Columns: <span class="mono">tracking_ref, courier_status, seller_note</span>.</p>
+    <a class="btn sm ghost" href="/sample.csv" onclick="event.stopPropagation()">Sample CSV</a>
+    <input type="file" id="file" accept=".csv,text/csv">
+  </label>
 
   <section class="work">
-    <div class="panel">
+    <div class="panel queue">
       <div class="queue-head">
+        <h2>Case queue</h2>
         <div class="tabs" role="group" aria-label="Filter">
-          <button data-filter="pending" aria-pressed="true">Open</button>
-          <button data-filter="done" aria-pressed="false">Approved</button>
-          <button data-filter="all" aria-pressed="false">All</button>
+          <button data-filter="pending" aria-pressed="true">Open <small id="c-pending">0</small></button>
+          <button data-filter="done" aria-pressed="false">Approved <small id="c-done">0</small></button>
+          <button data-filter="all" aria-pressed="false">All <small id="c-all">0</small></button>
         </div>
-        <input class="search" id="search" type="search" placeholder="Search tracking ref or status" aria-label="Search cases">
+        <label class="search"><svg width="16" height="16"><use href="#i-search"/></svg>
+          <input id="search" type="search" placeholder="Search tracking ref or status" aria-label="Search cases"></label>
       </div>
       <div class="list" id="list"></div>
     </div>
-    <div class="panel" id="detail"><div class="empty">Import a report or load demo data, then pick a case.</div></div>
+    <div class="panel" id="detail"></div>
   </section>
 </main>
 <footer>Synthetic demo data · Drafts are never sent automatically · Workflow support, not a delivery guarantee</footer>
+<div class="toast" id="status" role="status" aria-live="polite"></div>
+
+<template id="empty-tpl">
+  <div class="empty">
+    <div class="big"><svg width="30" height="30"><use href="#i-truck"/></svg></div>
+    <h3>No failed deliveries yet</h3>
+    <p>Load the demo report to see the agent analyse three failed COD parcels.</p>
+    <button class="btn primary" type="button" data-empty-load><svg width="16" height="16"><use href="#i-spark"/></svg>Load demo data</button>
+  </div>
+</template>
 
 <template id="detail-tpl">
   <div class="detail">
     <div class="detail-head">
-      <div><h2 data-f="ref"></h2><small data-f="src"></small></div>
-      <span class="pill" data-f="pill"></span>
+      <div><h2 class="mono" data-f="ref"></h2><small data-f="src"></small></div>
+      <div class="chips"><span class="pill" data-f="pill"></span></div>
     </div>
     <div class="agent" aria-live="polite">
-      <div class="agent-head"><strong>Case agent <span class="src" data-f="srcbadge"></span> <span class="prio" data-f="prio"></span></strong>
-        <button type="button" class="btn" data-f="rerun" style="padding:.25rem .6rem;font-size:.82rem">Run agent</button></div>
+      <div class="agent-head">
+        <strong><span class="bot"><svg width="18" height="18"><use href="#i-bot"/></svg></span>Case agent <span class="src" data-f="srcbadge"></span> <span class="prio" data-f="prio"></span></strong>
+        <button type="button" class="btn sm" data-f="rerun"></button>
+      </div>
       <ol class="trace" data-f="trace"></ol>
     </div>
-    <div class="flag" data-f="flag" role="note"></div>
+    <div class="flag" data-f="flag" role="note"><svg width="18" height="18"><use href="#i-flag"/></svg><span data-f="flagtext"></span></div>
     <div class="facts">
-      <div><h3>Known facts</h3><ul data-f="known"></ul></div>
-      <div><h3>Still uncertain</h3><ul data-f="unknown"></ul></div>
+      <div><span class="label"><svg width="14" height="14"><use href="#i-check"/></svg>Known facts</span><ul class="k" data-f="known"></ul></div>
+      <div><span class="label"><svg width="14" height="14"><use href="#i-clock"/></svg>Still uncertain</span><ul class="u" data-f="unknown"></ul></div>
     </div>
-    <div class="next"><span class="label">Suggested next action</span><b data-f="action"></b><p data-f="reason"></p></div>
+    <div class="next"><svg width="20" height="20" style="color:var(--brand);margin-top:.15rem"><use href="#i-arrow"/></svg>
+      <div><span class="label" style="margin-bottom:.15rem">Suggested next action</span><b data-f="action"></b><p data-f="reason"></p></div></div>
     <form class="drafts" data-f="form">
       <div class="draft">
-        <div class="draft-head"><span class="label">Message to buyer</span>
+        <div class="draft-head"><span class="label">Message to buyer · WhatsApp</span>
           <div class="lang" role="group" aria-label="Language">
             <button type="button" data-lang="en" aria-pressed="true">EN</button>
-            <button type="button" data-lang="ur" aria-pressed="false">اردو</button>
+            <button type="button" data-lang="ur" aria-pressed="false" class="ur" style="line-height:1.6">اردو</button>
           </div></div>
-        <textarea data-f="buyer" maxlength="2000" required aria-label="Message to buyer"></textarea>
+        <div class="chat">
+          <div class="chat-top"><i>B</i>Buyer · <span data-f="chatref"></span></div>
+          <div class="bubble"><textarea data-f="buyer" maxlength="2000" required aria-label="Message to buyer"></textarea><div class="meta">draft · not sent</div></div>
+        </div>
       </div>
       <div class="draft">
-        <div class="draft-head"><span class="label">Query to courier</span>
-          <button type="button" class="btn" data-f="copy" style="padding:.15rem .5rem;font-size:.78rem">Copy</button></div>
-        <textarea data-f="courier" aria-label="Query to courier"></textarea>
+        <div class="draft-head"><span class="label"><svg width="14" height="14"><use href="#i-truck"/></svg>Query to courier</span>
+          <button type="button" class="btn sm" data-f="copy">Copy</button></div>
+        <div class="courier"><textarea data-f="courier" aria-label="Query to courier"></textarea></div>
       </div>
-      <div class="approve-row" style="grid-column:1/-1">
-        <button class="btn primary" data-f="approve">Approve buyer follow-up</button>
-        <span class="note" data-f="feedback" role="status">Approval records your decision locally. Nothing is sent.</span>
+      <div class="approve-row">
+        <span class="note" data-f="feedback" role="status"><svg width="16" height="16"><use href="#i-shield"/></svg>Approval records your decision. Nothing is sent.</span>
+        <button class="btn primary" data-f="approve"><svg width="16" height="16"><use href="#i-check"/></svg>Approve buyer follow-up</button>
       </div>
     </form>
     <div class="log"><span class="label">Case log</span><ol data-f="log"></ol></div>
@@ -192,9 +334,13 @@ footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
 <script>
 const $ = s => document.querySelector(s);
 const state = { cases: [], filter: 'pending', q: '', selected: null, lang: {}, busy: new Set() };
-const statusLine = $('#status');
+const toast = $('#status');
+let toastTimer;
 
-function say(msg, err) { statusLine.textContent = msg; statusLine.classList.toggle('err', !!err); }
+function say(msg, err) {
+  toast.textContent = msg; toast.classList.toggle('err', !!err); toast.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), err ? 6000 : 3200);
+}
 
 async function request(url, options) {
   const res = await fetch(url, options);
@@ -216,35 +362,42 @@ function visible() {
     (!q || (c.tracking_ref + ' ' + c.courier_status).toLowerCase().includes(q)));
 }
 
+function emptyState() {
+  const e = $('#empty-tpl').content.cloneNode(true);
+  e.querySelector('[data-empty-load]').onclick = loadSample;
+  return e;
+}
+
 function render() {
   const cs = state.cases;
+  const open = cs.filter(c => !c.approved_at), done = cs.filter(c => c.approved_at);
   $('#s-total').textContent = cs.length;
-  $('#s-pending').textContent = cs.filter(c => !c.approved_at).length;
-  $('#s-flag').textContent = cs.filter(c => !c.approved_at && c.recommendation.flag).length;
-  $('#s-done').textContent = cs.filter(c => c.approved_at).length;
+  $('#s-pending').textContent = open.length;
+  $('#s-flag').textContent = open.filter(c => c.recommendation.flag).length;
+  $('#s-done').textContent = done.length;
+  $('#c-pending').textContent = open.length; $('#c-done').textContent = done.length; $('#c-all').textContent = cs.length;
 
   const list = $('#list'); list.replaceChildren();
   const items = visible();
   if (!items.length) {
-    const e = document.createElement('div'); e.className = 'empty';
-    e.textContent = cs.length ? 'No cases match this view.' : 'No cases yet.';
-    list.append(e);
+    if (!cs.length) list.append(emptyState());
+    else { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No cases match this view.'; list.append(e); }
   }
   if (!state.selected || !items.some(c => c.id === state.selected)) state.selected = items[0]?.id ?? null;
   for (const c of items) {
+    const r = c.recommendation;
     const b = document.createElement('button');
     b.className = 'case'; b.type = 'button';
     b.setAttribute('aria-current', c.id === state.selected);
-    b.innerHTML = '<div class="row"><strong></strong><span class="pill"></span></div><small></small>';
+    b.innerHTML = '<span class="dot"></span><div><strong class="mono"></strong><small></small></div><span class="pill"></span>';
+    b.querySelector('.dot').classList.add(c.approved_at ? 'done' : (r.priority || 'low'));
     b.querySelector('strong').textContent = c.tracking_ref;
+    b.querySelector('small').textContent = c.courier_status + ' · ' + r.action;
     const p = b.querySelector('.pill');
-    p.className = 'pill ' + (c.approved_at ? 'done' : 'pending');
-    p.textContent = c.approved_at ? 'Approved' : (c.recommendation.flag ? '⚑ Review' : 'Open');
-    b.querySelector('small').textContent = c.courier_status + ' · ' + c.recommendation.action;
-    if (c.recommendation.priority && !c.approved_at) {
-      const pr = document.createElement('span'); pr.className = 'prio ' + c.recommendation.priority;
-      pr.textContent = ' ' + c.recommendation.priority; b.querySelector('small').append(' ·', pr);
-    }
+    if (state.busy.has(c.id)) { p.className = 'pill ai'; p.innerHTML = '<span class="spin"></span>'; }
+    else if (c.approved_at) { p.className = 'pill done'; p.textContent = 'Approved'; }
+    else if (r.flag) { p.className = 'pill flagged'; p.textContent = 'Flagged'; }
+    else { p.className = 'pill pending'; p.textContent = r.priority ? r.priority[0].toUpperCase() + r.priority.slice(1) : 'Open'; }
     b.onclick = () => { state.selected = c.id; render(); };
     list.append(b);
   }
@@ -254,55 +407,62 @@ function render() {
 function renderDetail() {
   const box = $('#detail');
   const c = state.cases.find(x => x.id === state.selected);
-  if (!c) { box.innerHTML = '<div class="empty">Import a report or load demo data, then pick a case.</div>'; return; }
+  if (!c) {
+    if (!state.cases.length) box.replaceChildren(emptyState());
+    else box.innerHTML = '<div class="empty"><h3>Pick a case</h3><p>Select a parcel from the queue to review it.</p></div>';
+    return;
+  }
   const r = c.recommendation;
   const t = $('#detail-tpl').content.cloneNode(true);
   const f = n => t.querySelector('[data-f="' + n + '"]');
   f('ref').textContent = c.tracking_ref;
-  f('src').textContent = 'Imported from CSV line ' + c.source_row;
+  f('chatref').textContent = c.tracking_ref;
+  f('src').textContent = c.courier_status + ' · imported from CSV line ' + c.source_row;
   f('pill').className = 'pill ' + (c.approved_at ? 'done' : 'pending');
   f('pill').textContent = c.approved_at ? 'Approved' : 'Needs decision';
+
   const srcLabel = { gemini: 'Gemini', rules: 'Rules fallback', pending: 'Not run yet' }[r.source] || r.source;
   f('srcbadge').textContent = srcLabel;
   if (r.source !== 'gemini') f('srcbadge').classList.add('rules');
   if (r.priority) { f('prio').textContent = r.priority + ' priority'; f('prio').classList.add(r.priority); }
   const trace = f('trace');
-  const steps = r.trace || [{ step: 'Waiting', detail: 'The agent has not analysed this case yet.' }];
-  for (const s of steps) {
+  const steps = state.busy.has(c.id) ? [{ step: 'Working', detail: 'Reading the scan and your note…' }]
+    : (r.trace || [{ step: 'Waiting', detail: 'The agent has not analysed this case yet.' }]);
+  steps.forEach((s, i) => {
     const li = document.createElement('li');
-    if (/skipped|Fell back|Waiting|switched/.test(s.step + s.detail)) li.className = 'warn';
+    li.style.animationDelay = (i * 60) + 'ms';
+    if (/skipped|Fell back|Waiting|Working|switched/.test(s.step + s.detail)) li.className = 'warn';
     li.innerHTML = '<div><b></b> <span></span></div>';
     li.querySelector('b').textContent = s.step + ':'; li.querySelector('span').textContent = s.detail;
     trace.append(li);
-  }
+  });
   const rerun = f('rerun');
   if (state.busy.has(c.id)) { rerun.disabled = true; rerun.innerHTML = '<span class="spin"></span> Analysing'; }
-  else rerun.textContent = r.source === 'pending' ? 'Run agent' : 'Re-run agent';
+  else rerun.innerHTML = '<svg width="14" height="14"><use href="#i-spark"/></svg>' + (r.source === 'pending' ? 'Run agent' : 'Re-run agent');
   rerun.onclick = () => runAgent(c.id);
   if (c.approved_at) rerun.remove();
-  if (r.flag) f('flag').textContent = '⚑ ' + r.flag; else f('flag').remove();
-  for (const [k, arr] of [['known', r.known], ['unknown', r.unknown]])
+
+  if (r.flag) f('flagtext').textContent = r.flag; else f('flag').remove();
+  for (const [k, arr] of [['known', r.known || []], ['unknown', r.unknown || []]])
     for (const v of arr) { const li = document.createElement('li'); li.textContent = v; f(k).append(li); }
   f('action').textContent = r.action;
   f('reason').textContent = r.reason;
 
-  const buyer = f('buyer'), courier = f('courier');
-  courier.value = r.courier_draft;
-  const lang = state.lang[c.id] || 'en';
+  const buyer = f('buyer'), courier = f('courier'), feedback = f('feedback');
+  courier.value = r.courier_draft || '';
+  const langBox = t.querySelector('.lang');
   const setLang = l => {
     state.lang[c.id] = l;
     buyer.value = l === 'ur' ? r.draft_ur : r.draft;
     buyer.dir = l === 'ur' ? 'rtl' : 'ltr';
-    t2.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l));
+    langBox.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l));
   };
-  const t2 = t.querySelector('.lang');
-  t2.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang));
+  langBox.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang));
 
   f('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(courier.value); f2.textContent = 'Courier query copied.'; }
+    try { await navigator.clipboard.writeText(courier.value); say('Courier query copied.'); }
     catch { courier.select(); }
   };
-  const f2 = f('feedback');
 
   const log = f('log');
   const add = s => { const li = document.createElement('li'); li.textContent = s; log.append(li); };
@@ -313,14 +473,15 @@ function renderDetail() {
 
   if (c.approved_at) {
     buyer.value = c.message; buyer.dir = /[؀-ۿ]/.test(c.message) ? 'rtl' : 'ltr';
-    buyer.readOnly = true; t2.remove(); f('approve').remove();
-    f2.textContent = 'Approved ' + c.approved_at + ' UTC';
+    buyer.readOnly = true; langBox.remove(); f('approve').remove();
+    feedback.lastChild.textContent = 'Approved ' + c.approved_at + ' UTC';
+    t.querySelector('.bubble .meta').textContent = 'approved · ready to send';
     add('Buyer follow-up approved · ' + c.approved_at + ' UTC');
   } else {
-    setLang(lang);
+    setLang(state.lang[c.id] || 'en');
     f('form').onsubmit = async e => {
       e.preventDefault();
-      const btn = f2.parentElement.querySelector('button');
+      const btn = e.target.querySelector('[data-f="approve"]') || e.submitter;
       btn.disabled = true;
       try {
         await request('/api/cases/' + c.id + '/approve', {
@@ -329,7 +490,7 @@ function renderDetail() {
         });
         say('Approved follow-up for ' + c.tracking_ref + '.');
         await loadCases();
-      } catch (err) { f2.textContent = err.message; btn.disabled = false; }
+      } catch (err) { say(err.message, true); btn.disabled = false; }
     };
   }
   box.replaceChildren(t);
@@ -352,7 +513,12 @@ $('#run-all').onclick = async () => {
   say('Agent finished ' + open.length + ' case' + (open.length > 1 ? 's' : '') + '.'); btn.disabled = false;
 };
 
-request('/api/agent').then(a => $('#agent-chip').textContent = a.enabled ? 'Agent: Gemini (' + a.model + ')' : 'Agent: rules only (no Gemini key)').catch(() => {});
+request('/api/agent').then(a => {
+  const chip = $('#agent-chip');
+  chip.classList.toggle('on', a.enabled);
+  chip.querySelector('span').textContent = a.enabled ? 'Gemini agent · ' + a.model : 'Agent: rules only';
+  chip.title = a.enabled ? 'Gemini analyses each case' : 'Set GEMINI_API_KEY to enable Gemini';
+}).catch(() => {});
 
 async function importBody(body) {
   say('Importing…');
@@ -363,13 +529,14 @@ async function importBody(body) {
     if (r.imported) $('#run-all').click();
   } catch (e) { say(e.message, true); }
 }
+async function loadSample() { importBody(await (await fetch('/sample.csv')).blob()); }
 
 $('#file').onchange = e => { const file = e.target.files[0]; if (file) importBody(file); e.target.value = ''; };
 const drop = $('#drop');
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const file = e.dataTransfer.files[0]; if (file) importBody(file); };
-$('#load-sample').onclick = async () => importBody(await (await fetch('/sample.csv')).blob());
+$('#load-sample').onclick = loadSample;
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
   state.filter = b.dataset.filter;
   document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b));
