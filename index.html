@@ -82,6 +82,21 @@ textarea[readonly] { opacity:.8; }
 .note { font-size:.82rem; color:var(--muted); }
 .log { border-top:1px solid var(--line); padding-top:.9rem; }
 .log ol { margin:0; padding-left:1.1rem; color:var(--muted); font-size:.9rem; }
+.agent { border:1px solid var(--line); border-radius:10px; padding:.85rem 1rem; background:linear-gradient(135deg,var(--brand-soft),transparent 70%); display:grid; gap:.6rem; }
+.agent-head { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.agent-head strong { display:flex; align-items:center; gap:.45rem; }
+.src { font-size:.72rem; font-weight:700; padding:.1rem .5rem; border-radius:99px; background:var(--brand); color:var(--brand-ink); }
+.src.rules { background:var(--line); color:var(--ink); }
+.trace { list-style:none; margin:0; padding:0; display:grid; gap:.3rem; font-size:.85rem; }
+.trace li { display:grid; grid-template-columns:1.2rem 1fr; gap:.4rem; }
+.trace li::before { content:"✓"; color:var(--brand); font-weight:700; }
+.trace li.warn::before { content:"!"; color:var(--warn); }
+.trace b { font-weight:600; } .trace span { color:var(--muted); }
+.prio { font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+.prio.high { color:#c0392b; } .prio.medium { color:var(--warn); } .prio.low { color:var(--muted); }
+.chip { font-size:.78rem; color:var(--muted); align-self:center; }
+.spin { display:inline-block; width:.9em; height:.9em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sp .7s linear infinite; vertical-align:-2px; }
+@keyframes sp { to { transform:rotate(360deg); } }
 footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
 @media (max-width:820px) {
   .work, .facts, .drafts { grid-template-columns:1fr; }
@@ -94,7 +109,9 @@ footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
   <div class="brand"><div class="logo" aria-hidden="true">CR</div>
     <div><h1>COD Resolve</h1><p>Failed-delivery recovery workbench</p></div></div>
   <div class="actions">
+    <span class="chip" id="agent-chip">Agent: checking…</span>
     <button class="btn" id="load-sample" type="button">Load demo data</button>
+    <button class="btn" id="run-all" type="button">Run agent on open cases</button>
     <a class="btn primary" href="/api/export">Export approved CSV</a>
   </div>
 </header>
@@ -138,6 +155,11 @@ footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
       <div><h2 data-f="ref"></h2><small data-f="src"></small></div>
       <span class="pill" data-f="pill"></span>
     </div>
+    <div class="agent" aria-live="polite">
+      <div class="agent-head"><strong>Case agent <span class="src" data-f="srcbadge"></span> <span class="prio" data-f="prio"></span></strong>
+        <button type="button" class="btn" data-f="rerun" style="padding:.25rem .6rem;font-size:.82rem">Run agent</button></div>
+      <ol class="trace" data-f="trace"></ol>
+    </div>
     <div class="flag" data-f="flag" role="note"></div>
     <div class="facts">
       <div><h3>Known facts</h3><ul data-f="known"></ul></div>
@@ -169,7 +191,7 @@ footer { text-align:center; color:var(--muted); font-size:.8rem; padding:1rem; }
 
 <script>
 const $ = s => document.querySelector(s);
-const state = { cases: [], filter: 'pending', q: '', selected: null, lang: {} };
+const state = { cases: [], filter: 'pending', q: '', selected: null, lang: {}, busy: new Set() };
 const statusLine = $('#status');
 
 function say(msg, err) { statusLine.textContent = msg; statusLine.classList.toggle('err', !!err); }
@@ -219,6 +241,10 @@ function render() {
     p.className = 'pill ' + (c.approved_at ? 'done' : 'pending');
     p.textContent = c.approved_at ? 'Approved' : (c.recommendation.flag ? '⚑ Review' : 'Open');
     b.querySelector('small').textContent = c.courier_status + ' · ' + c.recommendation.action;
+    if (c.recommendation.priority && !c.approved_at) {
+      const pr = document.createElement('span'); pr.className = 'prio ' + c.recommendation.priority;
+      pr.textContent = ' ' + c.recommendation.priority; b.querySelector('small').append(' ·', pr);
+    }
     b.onclick = () => { state.selected = c.id; render(); };
     list.append(b);
   }
@@ -236,6 +262,24 @@ function renderDetail() {
   f('src').textContent = 'Imported from CSV line ' + c.source_row;
   f('pill').className = 'pill ' + (c.approved_at ? 'done' : 'pending');
   f('pill').textContent = c.approved_at ? 'Approved' : 'Needs decision';
+  const srcLabel = { gemini: 'Gemini', rules: 'Rules fallback', pending: 'Not run yet' }[r.source] || r.source;
+  f('srcbadge').textContent = srcLabel;
+  if (r.source !== 'gemini') f('srcbadge').classList.add('rules');
+  if (r.priority) { f('prio').textContent = r.priority + ' priority'; f('prio').classList.add(r.priority); }
+  const trace = f('trace');
+  const steps = r.trace || [{ step: 'Waiting', detail: 'The agent has not analysed this case yet.' }];
+  for (const s of steps) {
+    const li = document.createElement('li');
+    if (/skipped|Fell back|Waiting|switched/.test(s.step + s.detail)) li.className = 'warn';
+    li.innerHTML = '<div><b></b> <span></span></div>';
+    li.querySelector('b').textContent = s.step + ':'; li.querySelector('span').textContent = s.detail;
+    trace.append(li);
+  }
+  const rerun = f('rerun');
+  if (state.busy.has(c.id)) { rerun.disabled = true; rerun.innerHTML = '<span class="spin"></span> Analysing'; }
+  else rerun.textContent = r.source === 'pending' ? 'Run agent' : 'Re-run agent';
+  rerun.onclick = () => runAgent(c.id);
+  if (c.approved_at) rerun.remove();
   if (r.flag) f('flag').textContent = '⚑ ' + r.flag; else f('flag').remove();
   for (const [k, arr] of [['known', r.known], ['unknown', r.unknown]])
     for (const v of arr) { const li = document.createElement('li'); li.textContent = v; f(k).append(li); }
@@ -263,6 +307,7 @@ function renderDetail() {
   const log = f('log');
   const add = s => { const li = document.createElement('li'); li.textContent = s; log.append(li); };
   add('Imported from courier report (line ' + c.source_row + ')');
+  if (c.analysed_at) add('Agent analysed (' + srcLabel + ') · ' + c.analysed_at + ' UTC');
   add('Suggested: ' + r.action);
   if (r.flag) add('Flagged for review');
 
@@ -290,12 +335,32 @@ function renderDetail() {
   box.replaceChildren(t);
 }
 
+async function runAgent(id, quiet) {
+  if (state.busy.has(id)) return;
+  state.busy.add(id); delete state.lang[id]; render();
+  try { await request('/api/cases/' + id + '/analyze', { method: 'POST' }); }
+  catch (e) { if (!quiet) say(e.message, true); }
+  finally { state.busy.delete(id); }
+  await loadCases();
+}
+
+$('#run-all').onclick = async () => {
+  const open = state.cases.filter(c => !c.approved_at);
+  if (!open.length) return say('No open cases to analyse.');
+  const btn = $('#run-all'); btn.disabled = true;
+  for (const [i, c] of open.entries()) { say('Agent analysing ' + (i + 1) + ' of ' + open.length + '…'); await runAgent(c.id, true); }
+  say('Agent finished ' + open.length + ' case' + (open.length > 1 ? 's' : '') + '.'); btn.disabled = false;
+};
+
+request('/api/agent').then(a => $('#agent-chip').textContent = a.enabled ? 'Agent: Gemini (' + a.model + ')' : 'Agent: rules only (no Gemini key)').catch(() => {});
+
 async function importBody(body) {
   say('Importing…');
   try {
     const r = await request('/api/imports', { method: 'POST', body });
     say(r.imported + ' imported · ' + r.duplicates + ' already in the queue');
     await loadCases();
+    if (r.imported) $('#run-all').click();
   } catch (e) { say(e.message, true); }
 }
 

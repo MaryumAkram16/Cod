@@ -1,4 +1,5 @@
 import csv
+import json
 import io
 import os
 import sqlite3
@@ -8,6 +9,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+
+import agent
 
 ROOT = Path(__file__).resolve().parent
 MAX_UPLOAD = 64 * 1024
@@ -38,6 +41,11 @@ SCHEMA = """
                 case_id INTEGER PRIMARY KEY REFERENCES cases(id),
                 message TEXT NOT NULL,
                 approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS analyses (
+                case_id INTEGER PRIMARY KEY REFERENCES cases(id),
+                result TEXT NOT NULL,
+                analysed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 """
 
@@ -140,14 +148,41 @@ async def import_csv(request: Request):
 def list_cases():
     with closing(connect()) as db:
         rows = db.execute("""
-            SELECT cases.*, approvals.message, approvals.approved_at
+            SELECT cases.*, approvals.message, approvals.approved_at,
+                   analyses.result AS analysis, analyses.analysed_at
             FROM cases LEFT JOIN approvals ON approvals.case_id = cases.id
+            LEFT JOIN analyses ON analyses.case_id = cases.id
             ORDER BY approvals.case_id IS NOT NULL, cases.id
         """).fetchall()
-    return [
-        dict(row) | {"recommendation": recommendation(row["courier_status"], row["seller_note"])}
-        for row in rows
-    ]
+    out = []
+    for row in rows:
+        item = dict(row)
+        analysis = item.pop("analysis")
+        item["recommendation"] = json.loads(analysis) if analysis else recommendation(row["courier_status"], row["seller_note"]) | {"source": "pending"}
+        out.append(item)
+    return out
+
+
+@app.get("/api/agent")
+def agent_status():
+    return {"enabled": agent.enabled(), "model": agent.MODEL}
+
+
+@app.post("/api/cases/{case_id}/analyze")
+def analyze_case(case_id: int):
+    with closing(connect()) as db:
+        row = db.execute("SELECT courier_status, seller_note FROM cases WHERE id = ?", (case_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Case not found.")
+    status, note = row["courier_status"], row["seller_note"]
+    result = agent.analyze(status, note, recommendation(status, note))
+    with closing(connect()) as db, db:
+        db.execute(
+            """INSERT INTO analyses (case_id, result) VALUES (?, ?)
+               ON CONFLICT (case_id) DO UPDATE SET result = excluded.result, analysed_at = CURRENT_TIMESTAMP""",
+            (case_id, json.dumps(result, ensure_ascii=False)),
+        )
+    return result
 
 
 class Approval(BaseModel):
