@@ -57,6 +57,19 @@ svg { flex:none; }
 .btn:disabled { opacity:.55; cursor:not-allowed; }
 :focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
 
+.demo-only { display:none !important; }
+body.demo .demo-only { display:inline-flex !important; }
+body.signed-out main, body.signed-out .top .actions { display:none; }
+.login { display:none; min-height:calc(100vh - 70px); place-items:center; padding:2rem 1rem; }
+body.signed-out .login { display:grid; }
+.login form { width:min(380px,100%); padding:1.6rem; display:grid; gap:.9rem; }
+.login h2 { font-size:1.2rem; }
+.login p { color:var(--muted); font-size:.88rem; }
+.login label { display:grid; gap:.3rem; font-size:.85rem; font-weight:600; }
+.login input { width:100%; padding:.6rem .7rem; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
+.login input:focus-visible { outline:2px solid var(--brand); outline-offset:0; }
+.login .err { color:var(--danger); font-size:.85rem; min-height:1.2em; }
+.who { font-size:.8rem; color:var(--muted); max-width:22ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 main { max-width:1280px; margin:0 auto; padding:1.25rem clamp(1rem,3vw,2rem) 2rem; display:grid; gap:1.1rem; }
 
 /* pipeline hero */
@@ -233,7 +246,7 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
 .pill.wait { background:var(--info-soft); color:var(--info); }
 .pill.closed { background:var(--line); color:var(--muted); }
 .pill.reply { background:var(--brand-soft); color:var(--brand); }
-@media (max-width:520px) { .clock { display:none; } }
+@media (max-width:520px) { .clock, body.demo .clock { display:none !important; } }
 </style>
 </head>
 <body>
@@ -259,13 +272,26 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
     <div><h1>COD Resolve</h1><p>Failed-delivery recovery agent for COD sellers</p></div></div>
   <div class="actions">
     <span class="agent-pill" id="agent-chip"><i></i><span>Agent: checking…</span></span>
-    <span class="clock" id="clock" title="Demo clock"></span>
-    <button class="btn" id="ff" type="button" title="Move the demo clock forward to trigger follow-ups"><svg width="14" height="14"><use href="#i-ff"/></svg><span>+24h</span></button>
-    <button class="btn" id="load-sample" type="button"><svg width="16" height="16"><use href="#i-box"/></svg><span>Demo data</span></button>
+    <span class="clock demo-only" id="clock" title="Demo clock"></span>
+    <button class="btn demo-only" id="ff" type="button" title="Move the demo clock forward to trigger follow-ups"><svg width="14" height="14"><use href="#i-ff"/></svg><span>+24h</span></button>
+    <button class="btn demo-only" id="load-sample" type="button"><svg width="16" height="16"><use href="#i-box"/></svg><span>Demo data</span></button>
     <button class="btn" id="run-all" type="button"><svg width="16" height="16"><use href="#i-spark"/></svg><span>Run agent<span class="hide-sm"> on inbox</span></span></button>
     <a class="btn primary" href="/api/export"><svg width="16" height="16"><use href="#i-down"/></svg><span>Export<span class="hide-sm"> actions</span></span></a>
+    <span class="who" id="who"></span>
+    <button class="btn ghost sm" id="logout" type="button">Sign out</button>
   </div>
 </header>
+
+<section class="login" aria-labelledby="login-title">
+  <form class="panel" id="login-form">
+    <h2 id="login-title">Sign in</h2>
+    <p>Each seller sees only their own parcels. Ask the admin for an account.</p>
+    <label>Email<input type="email" name="email" autocomplete="username" required maxlength="254"></label>
+    <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="200"></label>
+    <div class="err" id="login-err" role="alert"></div>
+    <button class="btn primary" type="submit">Sign in</button>
+  </form>
+</section>
 
 <main>
   <section class="hero" aria-labelledby="hero-title">
@@ -292,7 +318,7 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
     <div class="ic"><svg width="20" height="20"><use href="#i-upload"/></svg></div>
     <p><strong>Import a courier report.</strong> Drop a CSV here or click to choose. Columns: <span class="mono">tracking_ref, courier_status, seller_note</span>.</p>
     <a class="btn sm ghost" href="/sample.csv" onclick="event.stopPropagation()">Sample CSV</a>
-    <button class="btn sm ghost" type="button" id="reset" onclick="event.preventDefault()">Reset demo</button>
+    <button class="btn sm ghost demo-only" type="button" id="reset" onclick="event.preventDefault()">Reset demo</button>
     <input type="file" id="file" accept=".csv,text/csv">
   </label>
 
@@ -320,8 +346,8 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
   <div class="empty">
     <div class="big"><svg width="30" height="30"><use href="#i-truck"/></svg></div>
     <h3>No failed deliveries yet</h3>
-    <p>Load the demo report and watch the agent investigate three failed COD parcels.</p>
-    <button class="btn primary" type="button" data-empty-load><svg width="16" height="16"><use href="#i-spark"/></svg>Load demo data</button>
+    <p data-f="emptytext">Import your courier report above. The agent will investigate each failed COD parcel.</p>
+    <button class="btn primary demo-only" type="button" data-empty-load><svg width="16" height="16"><use href="#i-spark"/></svg>Load demo data</button>
   </div>
 </template>
 
@@ -416,6 +442,7 @@ function say(msg, err) {
 async function request(url, options) {
   const res = await fetch(url, options);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && url !== '/api/login') signedOut();
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the submitted data.');
   return data;
 }
@@ -438,6 +465,7 @@ function visible() {
 function emptyState() {
   const e = $('#empty-tpl').content.cloneNode(true);
   e.querySelector('[data-empty-load]').onclick = loadSample;
+  if (state.demo) e.querySelector('[data-f="emptytext"]').textContent = 'Load the demo report and watch the agent investigate three failed COD parcels.';
   return e;
 }
 
@@ -651,12 +679,12 @@ $('#reset').onclick = async () => {
   await post('/api/reset'); state.selected = null; await loadCases(); say('Demo reset.');
 };
 
-request('/api/agent').then(a => {
+function loadAgent() { return request('/api/agent').then(a => {
   const chip = $('#agent-chip');
   chip.classList.toggle('on', a.enabled);
   chip.querySelector('span').textContent = a.enabled ? 'Gemini agent' + (a.model && a.model !== 'auto' ? ' · ' + a.model : '') : 'Agent: rule planner';
   chip.title = a.enabled ? 'Gemini plans each case using tools' : 'Set GEMINI_API_KEY to enable Gemini';
-}).catch(() => {});
+}).catch(() => {}); }
 
 async function importBody(body) {
   say('Importing…');
@@ -679,7 +707,33 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const fi
 $('#load-sample').onclick = loadSample;
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { state.filter = b.dataset.filter; syncTabs(); state.selected = null; render(); });
 $('#search').oninput = e => { state.q = e.target.value; render(); };
-loadCases().catch(e => say(e.message, true));
+function signedOut() {
+  document.body.classList.add('signed-out');
+  state.cases = []; state.selected = null;
+  setTimeout(() => document.querySelector('#login-form [name="email"]').focus(), 0);
+}
+async function signedIn(user) {
+  state.demo = !!user.demo_tools;
+  document.body.classList.remove('signed-out');
+  document.body.classList.toggle('demo', state.demo);
+  $('#who').textContent = user.email; $('#who').title = user.email;
+  loadAgent();
+  await loadCases();
+}
+$('#login-form').onsubmit = async e => {
+  e.preventDefault();
+  const form = e.target, btn = form.querySelector('button'), err = $('#login-err');
+  err.textContent = ''; btn.disabled = true;
+  try {
+    await post('/api/login', { email: form.email.value, password: form.password.value });
+    form.password.value = '';
+    await signedIn(await request('/api/me'));
+  } catch (x) { err.textContent = x.message; }
+  finally { btn.disabled = false; }
+};
+$('#logout').onclick = async () => { await post('/api/logout').catch(() => {}); signedOut(); };
+document.body.classList.add('signed-out');
+request('/api/me').then(signedIn).catch(e => { if (e.message !== 'Sign in to continue.') $('#login-err').textContent = e.message; });
 </script>
 </body>
 </html>

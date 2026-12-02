@@ -82,9 +82,63 @@ NEXT_STEPS = {
 ALLOWED = {
     "new": {"ask_buyer", "confirm_address", "query_courier", "ask_buyer_and_query_courier"},
     "awaiting_buyer": {"send_reminder", "request_reattempt", "recommend_return", "confirm_address", "ask_buyer", "query_courier", "close_resolved", "wait"},
-    "awaiting_courier": {"send_reminder", "ask_buyer", "request_reattempt", "query_courier", "recommend_return", "wait"},
+    "awaiting_courier": {"send_reminder", "ask_buyer", "request_reattempt", "query_courier", "recommend_return", "close_resolved", "wait"},
     "reattempt_requested": {"close_resolved", "send_reminder", "query_courier", "ask_buyer", "recommend_return", "request_reattempt", "wait"},
 }
+
+# ---------------------------------------------------------------- delivery evidence
+# A case may only close as delivered on positive evidence. Negated ("not delivered",
+# "nahi mila"), failed, pending ("out for delivery", "will deliver") or otherwise
+# ambiguous ("received at hub", questions) updates never count as delivery.
+
+_DELIVERED = re.compile(
+    r"\b(?:delivered|delivery\s+(?:was\s+|is\s+|has\s+been\s+)?(?:done|complete|completed|successful)"
+    r"|received|handed\s+over|pod|proof\s+of\s+delivery|got\s+(?:it|the\s+parcel|my\s+parcel|the\s+order)"
+    r"|mil\s+(?:gaya|gya|gayi|gai)|mila|deliver\s+(?:ho\s+gaya|hogaya|ho\s+gya|hua))\b"
+    r"|موصول|وصول|مل\s+گیا|ڈیلیور\s+ہو\s+گیا", re.I)
+_NEG_BEFORE = re.compile(
+    r"\b(?:not|never|no|nahi|nahin|nhi|na|didn'?t|did\s+not|hasn'?t|has\s+not|haven'?t|have\s+not|hadn'?t"
+    r"|wasn'?t|was\s+not|isn'?t|is\s+not|weren'?t|couldn'?t|could\s+not|can'?t|cannot|unable\s+to"
+    r"|failed\s+to|yet\s+to)\b|نہیں", re.I)
+_NEG_AFTER = re.compile(r"^\W*(?:nahi|nahin|nhi|na|not)\b|^\W*نہیں", re.I)
+_FAILED = re.compile(
+    r"\b(?:undelivered|undeliverable|failed|unsuccessful|unable|couldn'?t|could\s+not|refused|returned"
+    r"|return\s+to\s+origin|rto|unavailable|not\s+available|no\s+answer|not\s+reachable|nahi\s+mila"
+    r"|nahi\s+hua|cancel(?:led|ed)?)\b|نہیں", re.I)
+_PENDING = re.compile(
+    r"\?|\b(?:will|to\s+be|out\s+for\s+delivery|pending|scheduled|rescheduled|tomorrow|expected|in\s+transit"
+    r"|on\s+the\s+way|dispatched|hub|warehouse|facility|branch|origin|maybe|probably|not\s+sure|confirm)\b", re.I)
+
+
+def delivery_status(text):
+    """Classify a buyer reply or courier update: 'delivered', 'not_delivered' or 'unclear'."""
+    t = " ".join(str(text or "").lower().split())
+    hits = list(_DELIVERED.finditer(t))
+    for m in hits:
+        if _NEG_BEFORE.search(t[max(0, m.start() - 25):m.start()]) or _NEG_AFTER.search(t[m.end():m.end() + 12]):
+            return "not_delivered"
+    if _FAILED.search(t):
+        # "Delivered after a failed first attempt" mixes signals: ask, don't act on either.
+        return "unclear" if hits else "not_delivered"
+    if not hits or _PENDING.search(t):
+        return "unclear"
+    return "delivered"
+
+
+def latest_evidence(ctx):
+    """The newest buyer reply or courier update in the timeline, or None."""
+    return next((e for e in reversed(ctx["events"]) if e["kind"] in ("buyer_reply", "courier_update")), None)
+
+
+def new_since_last_action(ctx, kind):
+    """The newest event of `kind` logged after the last approved action, or None."""
+    for e in reversed(ctx["events"]):
+        if e["kind"] == "action":
+            return None
+        if e["kind"] == kind:
+            return e
+    return None
+
 
 NEEDS_BUYER_MSG = {"ask_buyer", "confirm_address", "ask_buyer_and_query_courier"}
 NEEDS_COURIER_MSG = {"query_courier", "ask_buyer_and_query_courier", "request_reattempt", "recommend_return"}
@@ -102,6 +156,7 @@ def tool_read_case(ctx, _args):
         "reattempts_requested": ctx["attempts"],
         "reminders_sent_in_this_stage": ctx["reminders"],
         "timeline": [{"when": e["at"], "type": e["kind"], "text": e["text"]} for e in ctx["events"][-12:]],
+        "latest_delivery_signal": delivery_status(latest_evidence(ctx)["text"]) if latest_evidence(ctx) else "none",
     }
 
 
@@ -179,7 +234,9 @@ Work like an operations assistant:
    new: ask_buyer, confirm_address, query_courier, ask_buyer_and_query_courier
    later stages: send_reminder (follow-up due, no reply), request_reattempt (buyer confirmed and
    re-attempt limit not reached), recommend_return (buyer cancelled or limit reached),
-   close_resolved (courier reported delivery), ask_buyer / confirm_address / query_courier, or
+   close_resolved (ONLY when latest_delivery_signal is "delivered": the newest courier update or
+   buyer reply clearly says the parcel was delivered; "not delivered", failed, pending or
+   ambiguous updates are not delivery), ask_buyer / confirm_address / query_courier, or
    wait (nothing new and follow-up not due yet).
 4. Call submit_plan once with facts only from the tools (never invent names, dates, phone
    numbers or amounts), short polite drafts per the seller's tone, Urdu in Urdu script,
@@ -311,7 +368,6 @@ def guard(raw, ctx, source, model=None):
         raise AgentError(f"'{step}' is not allowed in stage {stage}")
     checks.append(f"“{NEXT_STEPS[step][0]}” is allowed in stage “{STAGES[stage]}”")
     replies = [e for e in ctx["events"] if e["kind"] == "buyer_reply"]
-    courier = [e for e in ctx["events"] if e["kind"] == "courier_update"]
     if step == "request_reattempt":
         if not replies:
             raise AgentError("a re-attempt needs a buyer reply first")
@@ -322,8 +378,15 @@ def guard(raw, ctx, source, model=None):
         if not replies and ctx["attempts"] < POLICY["max_reattempts"]:
             raise AgentError("return needs a buyer cancellation or the re-attempt limit")
         checks.append("Return backed by a buyer reply or the re-attempt limit")
-    if step == "close_resolved" and not (courier or replies):
-        raise AgentError("closing needs a courier update or buyer reply")
+    if step == "close_resolved":
+        latest = latest_evidence(ctx)
+        if latest is None:
+            raise AgentError("closing needs a courier update or buyer reply confirming delivery")
+        signal = delivery_status(latest["text"])
+        if signal != "delivered":
+            raise AgentError(f"the latest {'courier update' if latest['kind'] == 'courier_update' else 'buyer reply'} "
+                             f"does not confirm delivery ({signal.replace('_', ' ')})")
+        checks.append("The latest update clearly confirms delivery")
     if step == "send_reminder":
         if ctx["reminders"] >= POLICY["reminder_limit"]:
             raise AgentError("reminder limit reached")
@@ -408,9 +471,20 @@ def rules_plan(ctx):
                        "buyer_message_en": "Hi! Your delivery was unsuccessful. Would you still like the order? Please let us know when you're available.",
                        "buyer_message_ur": "السلام علیکم! آپ کی ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں؟ براہ کرم بتائیں آپ کب دستیاب ہوں گے۔"}
 
-    if stage == "reattempt_requested" and ctx["new_reply"] and last_courier:
-        if re.search(r"deliver|received|done|ho gaya|mil gaya", last_courier, re.I):
-            return base | {"next_step": "close_resolved", "priority": "low", "reasoning": "The courier reported the parcel delivered.", "follow_up_hours": 0}
+    fresh = [e for e in (new_since_last_action(ctx, "courier_update"), new_since_last_action(ctx, "buyer_reply")) if e]
+    fresh_courier = new_since_last_action(ctx, "courier_update")
+    newest = max(fresh, key=lambda e: e["id"]) if fresh else None
+    if newest and delivery_status(newest["text"]) == "delivered" and "close_resolved" in ALLOWED[stage]:
+        who = "courier" if newest["kind"] == "courier_update" else "buyer"
+        return base | {"next_step": "close_resolved", "priority": "low", "follow_up_hours": 0,
+                       "reasoning": f"The {who} confirmed the parcel was delivered."}
+
+    if stage == "reattempt_requested" and fresh_courier:
+        if delivery_status(fresh_courier["text"]) == "unclear":
+            return base | {"next_step": "query_courier", "priority": "high",
+                           "reasoning": "The courier update does not clearly say whether the parcel was delivered. Ask before closing or retrying.",
+                           "uncertain": ["Whether the re-attempt delivered the parcel"],
+                           "courier_message": f"Please confirm the result of the re-attempt for parcel {ctx['tracking_ref']}: was it delivered to the buyer, or not?"}
         if ctx["attempts"] >= POLICY["max_reattempts"]:
             return base | {"next_step": "recommend_return", "reasoning": "The re-attempt failed and the policy limit is reached.", "follow_up_hours": 0,
                            "courier_message": f"The re-attempt limit is reached for parcel {ctx['tracking_ref']}. Please return it to origin."}
@@ -419,10 +493,12 @@ def rules_plan(ctx):
                        "buyer_message_ur": "السلام علیکم! کوریئر نے دوبارہ کوشش کی مگر ڈیلیوری نہیں ہو سکی۔ کیا آپ اب بھی آرڈر چاہتے ہیں اور کب دستیاب ہوں گے؟"}
 
     if ctx["new_reply"] and last_reply:
-        if NO.search(last_reply) and not YES.search(last_reply.replace("nahi", "")):
+        said_no, said_yes = NO.search(last_reply), YES.search(last_reply)
+        if said_no and not said_yes:
             return base | {"next_step": "recommend_return", "buyer_intent": "cancel", "reasoning": "The buyer said they no longer want the order.",
                            "courier_message": f"The buyer has cancelled parcel {ctx['tracking_ref']}. Please return it to origin.", "follow_up_hours": 0}
-        if YES.search(last_reply) and ctx["attempts"] < POLICY["max_reattempts"]:
+        # A reply with both ("don't deliver", "nahi, kal bhej do") is ambiguous: it falls through to a direct question.
+        if said_yes and not said_no and ctx["attempts"] < POLICY["max_reattempts"]:
             return base | {"next_step": "request_reattempt", "priority": "high", "buyer_intent": "wants_delivery",
                            "reasoning": "The buyer confirmed they want the parcel. Book a re-attempt within policy.",
                            "buyer_message_en": "Thank you! We've asked the courier to deliver again.",
