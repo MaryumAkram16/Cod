@@ -73,6 +73,22 @@ class TooManyAttempts(Exception):
     pass
 
 
+SIGNUPS_PER_HOUR = 5
+
+
+def register(db, email, password, client_ip):
+    """Self-service sign-up. Returns the new seller id; raises ValueError or TooManyAttempts."""
+    ip_hash = hashlib.sha256(f"cod-resolve-signup:{client_ip}".encode()).hexdigest()
+    since = _utc(-timedelta(hours=1))
+    db.execute("DELETE FROM signups WHERE at < ?", (since,))
+    recent = db.execute("SELECT COUNT(*) AS n FROM signups WHERE ip_hash = ? AND at >= ?", (ip_hash, since)).fetchone()["n"]
+    if recent >= SIGNUPS_PER_HOUR:
+        raise TooManyAttempts()
+    seller_id = create_seller(db, email, password)
+    db.execute("INSERT INTO signups (ip_hash, at) VALUES (?, ?)", (ip_hash, _utc()))
+    return seller_id
+
+
 def authenticate(db, email, password):
     """Returns the seller id, or None. Raises TooManyAttempts after repeated failures."""
     email = normalize_email(email)

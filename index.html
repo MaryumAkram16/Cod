@@ -69,6 +69,10 @@ body.signed-out .login { display:grid; }
 .login input { width:100%; padding:.6rem .7rem; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
 .login input:focus-visible { outline:2px solid var(--brand); outline-offset:0; }
 .login .err { color:var(--danger); font-size:.85rem; min-height:1.2em; }
+.login .hint { color:var(--muted); font-size:.78rem; font-weight:400; }
+.login .switch { font-size:.85rem; color:var(--muted); text-align:center; }
+.login .switch button { border:0; background:none; padding:0; color:var(--brand); font-weight:600; cursor:pointer; }
+.login [hidden] { display:none !important; }
 .who { font-size:.8rem; color:var(--muted); max-width:22ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 main { max-width:1280px; margin:0 auto; padding:1.25rem clamp(1rem,3vw,2rem) 2rem; display:grid; gap:1.1rem; }
 
@@ -285,11 +289,14 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
 <section class="login" aria-labelledby="login-title">
   <form class="panel" id="login-form">
     <h2 id="login-title">Sign in</h2>
-    <p>Each seller sees only their own parcels. Ask the admin for an account.</p>
+    <p id="login-intro">Each seller sees only their own parcels. Ask the admin for an account.</p>
     <label>Email<input type="email" name="email" autocomplete="username" required maxlength="254"></label>
-    <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="200"></label>
+    <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="200">
+      <span class="hint" id="pw-hint" hidden>At least 10 characters.</span></label>
+    <label id="code-row" hidden>Invite code<input type="text" name="code" autocomplete="off" maxlength="200"></label>
     <div class="err" id="login-err" role="alert"></div>
-    <button class="btn primary" type="submit">Sign in</button>
+    <button class="btn primary" type="submit" id="login-submit">Sign in</button>
+    <p class="switch" id="mode-switch" hidden><span id="switch-text">New here?</span> <button type="button" id="switch-btn">Create an account</button></p>
   </form>
 </section>
 
@@ -442,7 +449,7 @@ function say(msg, err) {
 async function request(url, options) {
   const res = await fetch(url, options);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && url !== '/api/login') signedOut();
+  if (res.status === 401 && url !== '/api/login' && url !== '/api/signup') signedOut();
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the submitted data.');
   return data;
 }
@@ -710,6 +717,7 @@ $('#search').oninput = e => { state.q = e.target.value; render(); };
 function signedOut() {
   document.body.classList.add('signed-out');
   state.cases = []; state.selected = null;
+  if (typeof auth !== 'undefined') setMode('signin');
   setTimeout(() => document.querySelector('#login-form [name="email"]').focus(), 0);
 }
 async function signedIn(user) {
@@ -720,12 +728,34 @@ async function signedIn(user) {
   loadAgent();
   await loadCases();
 }
+const auth = { mode: 'signin', signup: false, codeRequired: false };
+function setMode(mode) {
+  auth.mode = mode;
+  const up = mode === 'signup', form = $('#login-form');
+  $('#login-title').textContent = up ? 'Create your account' : 'Sign in';
+  $('#login-intro').textContent = up ? 'You get your own private inbox. Nobody else can see your parcels.'
+    : 'Each seller sees only their own parcels.' + (auth.signup ? '' : ' Ask the admin for an account.');
+  $('#login-submit').textContent = up ? 'Create account' : 'Sign in';
+  $('#pw-hint').hidden = !up;
+  $('#code-row').hidden = !(up && auth.codeRequired);
+  form.code.required = up && auth.codeRequired;
+  form.password.autocomplete = up ? 'new-password' : 'current-password';
+  form.password.minLength = up ? 10 : 0;
+  $('#mode-switch').hidden = !auth.signup;
+  $('#switch-text').textContent = up ? 'Already have an account?' : 'New here?';
+  $('#switch-btn').textContent = up ? 'Sign in' : 'Create an account';
+  $('#login-err').textContent = '';
+}
+$('#switch-btn').onclick = () => setMode(auth.mode === 'signup' ? 'signin' : 'signup');
+request('/api/config').then(c => { auth.signup = c.signup; auth.codeRequired = c.signup_code_required; setMode(auth.mode); }).catch(() => {});
+
 $('#login-form').onsubmit = async e => {
   e.preventDefault();
-  const form = e.target, btn = form.querySelector('button'), err = $('#login-err');
+  const form = e.target, btn = $('#login-submit'), err = $('#login-err');
   err.textContent = ''; btn.disabled = true;
   try {
-    await post('/api/login', { email: form.email.value, password: form.password.value });
+    if (auth.mode === 'signup') await post('/api/signup', { email: form.email.value, password: form.password.value, code: form.code.value });
+    else await post('/api/login', { email: form.email.value, password: form.password.value });
     form.password.value = '';
     await signedIn(await request('/api/me'));
   } catch (x) { err.textContent = x.message; }

@@ -4,7 +4,7 @@
 
 Pakistani COD sellers lose orders every day to scans like *Customer refused* or *Address incomplete*, often without any proof from the courier. COD Resolve imports the courier's failed-delivery report, investigates each parcel, drafts WhatsApp messages to the buyer (English and Urdu) and the courier, and follows up when the buyer replies or a follow-up falls due. The seller approves every step; nothing is sent automatically.
 
-**Live:** [cod-resolve.vercel.app](https://cod-resolve.vercel.app) (sign-in required; accounts are created by the admin)
+**Live:** [cod-resolve.vercel.app](https://cod-resolve.vercel.app). Click **Create an account**, then **Demo data** to try it with three sample parcels.
 
 ![COD Resolve dashboard](docs/screenshots/dashboard.png)
 
@@ -17,7 +17,7 @@ Pakistani COD sellers lose orders every day to scans like *Customer refused* or 
 - **Safe delivery detection.** A case only closes as delivered when the newest update clearly says so. "Not delivered", "nahi mila", "out for delivery", "received at hub" or a question never close a case.
 - **Follow-through.** Logging a buyer reply or courier update, or a follow-up falling due, puts the case back in the agent's inbox.
 - **Works without Gemini.** If Gemini is unavailable, a rule-based planner follows the same lifecycle under the same guardrails.
-- **Seller accounts.** Each seller signs in and sees only their own parcels.
+- **Seller accounts.** Sellers create an account (or the admin creates one) and see only their own parcels.
 - **Export.** Download every approved action as CSV.
 
 ## Screenshots
@@ -26,8 +26,8 @@ Pakistani COD sellers lose orders every day to scans like *Customer refused* or 
 |---|---|
 | ![Agent plan for a refused parcel](docs/screenshots/case-plan.png) | ![Agent books a re-attempt after the buyer replies](docs/screenshots/buyer-reply.png) |
 | **Agent plan.** A "Customer refused" scan has no contact evidence, so the agent asks the buyer and requests the courier's call log. | **Buyer replied** "Haan ji, Friday ko bhej dein". The agent books a re-attempt within the policy limit. |
-| ![Drafts, approval and case timeline](docs/screenshots/timeline.png) | ![Sign in](docs/screenshots/sign-in.png) |
-| **Approve, log replies, full timeline.** Drafts are editable; every approval and reply is recorded. | **Sign in.** Each seller sees only their own parcels. |
+| ![Drafts, approval and case timeline](docs/screenshots/timeline.png) | ![Create an account](docs/screenshots/sign-up.png) |
+| **Approve, log replies, full timeline.** Drafts are editable; every approval and reply is recorded. | **Create an account.** Each seller gets a private inbox. |
 
 ## How it works
 
@@ -130,9 +130,11 @@ Project → Settings → Environment Variables:
 
 Redeploy. Without `DATABASE_URL` the app refuses to store anything (HTTP 503), because Vercel's filesystem is temporary.
 
-### 4. Create seller accounts
+### 4. Seller accounts
 
-Run `manage.py` on your computer with the same `DATABASE_URL`:
+**Self-service sign-up** (used for the buildathon): set `COD_RESOLVE_SIGNUP=1` in Vercel and redeploy. The sign-in screen then shows **Create an account**. To limit sign-up to people you give a code to, also set `COD_RESOLVE_SIGNUP_CODE` (for example in your submission notes) and the form asks for it. Remove `COD_RESOLVE_SIGNUP` to close sign-up again; existing accounts keep working.
+
+**Admin-created accounts:** run `manage.py` on your computer with the same `DATABASE_URL`:
 
 **Mac / Linux**
 
@@ -153,7 +155,7 @@ Other commands: `reset-password EMAIL` (also signs that seller out everywhere) a
 
 - Every API route except the page itself requires a signed-in seller. Sessions are HttpOnly, SameSite=Lax cookies (Secure over HTTPS), valid for 14 days. Cross-site writes are rejected.
 - Every case, plan, action, export and demo clock belongs to the seller who imported it. Another seller's case returns 404.
-- There is no public sign-up; the admin creates accounts with `manage.py`.
+- Accounts come from self-service sign-up (when `COD_RESOLVE_SIGNUP=1`, optionally with an invite code) or from `manage.py`. Sign-up is limited to 5 new accounts per network per hour.
 - Five failed sign-ins for an email lock it for 15 minutes.
 - Demo helpers only exist with `COD_RESOLVE_DEMO=1` and only affect the signed-in seller. Leave it unset for real sellers.
 
@@ -166,6 +168,8 @@ Other commands: `reset-password EMAIL` (also signs that seller out everywhere) a
 | `GEMINI_API_KEY` | none | Enables the Gemini agent (otherwise the rule planner runs) |
 | `GEMINI_MODEL` | `gemini-3.5-flash` | Preferred model; other Flash models are automatic backups |
 | `COD_RESOLVE_DEMO` | off | `1` shows the demo clock, demo data and reset |
+| `COD_RESOLVE_SIGNUP` | off | `1` lets visitors create their own account |
+| `COD_RESOLVE_SIGNUP_CODE` | none | Invite code required to sign up (only with `COD_RESOLVE_SIGNUP=1`) |
 | `COD_RESOLVE_PASSWORD` | none | Password for non-interactive `manage.py` |
 
 ## Tests
@@ -181,7 +185,7 @@ To also run the suite on Postgres, point `TEST_DATABASE_URL` at an **empty, disp
 TEST_DATABASE_URL=postgresql://user:pass@localhost/cod_test python -m pytest
 ```
 
-The suite covers delivery detection (positive, negated and ambiguous updates in English, Roman Urdu and Urdu), the planner and guardrails, sign-in and lockout, isolation between sellers, demo tools and storage rules.
+The suite covers delivery detection (positive, negated and ambiguous updates in English, Roman Urdu and Urdu), the planner and guardrails, sign-up, sign-in and lockout, isolation between sellers, demo tools and storage rules.
 
 ## Limits
 

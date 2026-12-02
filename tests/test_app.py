@@ -187,3 +187,59 @@ def test_manage_create_seller_and_reset_password(storage, monkeypatch, capsys):
     monkeypatch.setenv("COD_RESOLVE_PASSWORD", "short")
     with pytest.raises(SystemExit):
         manage.main(["create-seller", "other@example.com"])
+
+
+# ---------------------------------------------------------------- self-service sign-up
+
+def signup(client, email, password=PASSWORD, code="", ip="203.0.113.7"):
+    return client.post("/api/signup", json={"email": email, "password": password, "code": code},
+                       headers={"x-forwarded-for": ip})
+
+
+def test_signup_closed_by_default(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", False)
+    c = TestClient(app_module.app)
+    assert c.get("/api/config").json() == {"signup": False, "signup_code_required": False}
+    assert signup(c, "judge@example.com").status_code == 404
+
+
+def test_signup_creates_private_account_and_signs_in(storage, a, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "")
+    import_sample(a)
+    judge = TestClient(app_module.app)
+    r = signup(judge, "Judge@Example.com")
+    assert r.status_code == 201 and "httponly" in r.headers["set-cookie"].lower()
+    assert judge.get("/api/me").json()["email"] == "judge@example.com"
+    assert judge.get("/api/cases").json() == []          # can't see seller A's parcels
+    # Can sign in again later with the same password.
+    assert TestClient(app_module.app).post("/api/login", json={"email": "judge@example.com", "password": PASSWORD}).status_code == 200
+
+
+def test_signup_validation(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "")
+    c = TestClient(app_module.app)
+    assert signup(c, "a@example.com").status_code == 409          # already exists
+    assert signup(c, "short@example.com", password="short").status_code == 422
+    assert signup(c, "not-an-email").status_code == 422
+
+
+def test_signup_invite_code(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "BUILD2026")
+    c = TestClient(app_module.app)
+    assert c.get("/api/config").json() == {"signup": True, "signup_code_required": True}
+    assert signup(c, "judge@example.com").status_code == 403
+    assert signup(c, "judge@example.com", code="wrong").status_code == 403
+    assert signup(c, "judge@example.com", code=" BUILD2026 ").status_code == 201
+
+
+def test_signup_rate_limited_per_network(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "")
+    c = TestClient(app_module.app)
+    for i in range(accounts.SIGNUPS_PER_HOUR):
+        assert signup(c, f"judge{i}@example.com").status_code == 201
+    assert signup(c, "one-more@example.com").status_code == 429
+    assert signup(c, "other-network@example.com", ip="198.51.100.9").status_code == 201

@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS login_failures (
     email TEXT NOT NULL,
     at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS signups (
+    id {pk},
+    ip_hash TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cases (
     id {pk},
     seller_id INTEGER NOT NULL REFERENCES sellers(id) ON DELETE CASCADE,

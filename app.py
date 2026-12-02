@@ -1,4 +1,5 @@
 import csv
+import hmac
 import io
 import json
 import os
@@ -24,7 +25,15 @@ STATUSES = {"customer refused", "address incomplete", "customer unavailable"}
 
 COOKIE = "cod_session"
 # Demo helpers (+24h clock, reset, demo data) are off unless COD_RESOLVE_DEMO=1.
-DEMO = os.environ.get("COD_RESOLVE_DEMO", "").strip().lower() in ("1", "true", "yes")
+def _flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+DEMO = _flag("COD_RESOLVE_DEMO")
+# Self-service sign-up is off unless COD_RESOLVE_SIGNUP=1. With COD_RESOLVE_SIGNUP_CODE set,
+# new accounts also need that invite code (e.g. one shared with buildathon judges).
+SIGNUP = _flag("COD_RESOLVE_SIGNUP")
+SIGNUP_CODE = os.environ.get("COD_RESOLVE_SIGNUP_CODE", "").strip()
 
 
 app = FastAPI(title="COD Resolve")
@@ -132,6 +141,51 @@ def sample():
 
 # ---------------------------------------------------------------- accounts
 
+def set_session_cookie(request, response, token):
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(COOKIE, token, max_age=accounts.SESSION_DAYS * 86400, httponly=True,
+                        secure=secure, samesite="lax", path="/")
+
+
+def client_ip(request):
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+@app.get("/api/config")
+def config():
+    """Public: tells the sign-in screen whether to offer sign-up."""
+    return {"signup": SIGNUP, "signup_code_required": SIGNUP and bool(SIGNUP_CODE)}
+
+
+class Signup(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+    code: str = Field(default="", max_length=200)
+
+
+@app.post("/api/signup", status_code=201)
+def signup(body: Signup, request: Request, response: Response):
+    if not SIGNUP:
+        raise HTTPException(404, "Sign-up is closed. Ask the admin for an account.")
+    if SIGNUP_CODE and not hmac.compare_digest(body.code.strip().encode(), SIGNUP_CODE.encode()):
+        raise HTTPException(403, "That invite code is not valid.")
+    error = None
+    with closing(connect()) as db:
+        with db:
+            try:
+                seller_id = accounts.register(db, body.email, body.password, client_ip(request))
+                token = accounts.start_session(db, seller_id)
+            except accounts.TooManyAttempts:
+                error = (429, "Too many new accounts from this network. Try again in an hour.")
+            except ValueError as exc:
+                error = (409 if "already exists" in str(exc) else 422, str(exc))
+    if error:
+        raise HTTPException(*error)
+    set_session_cookie(request, response, token)
+    return {"email": accounts.normalize_email(body.email)}
+
+
 class Login(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=200)
@@ -150,9 +204,7 @@ def login(body: Login, request: Request, response: Response):
         raise HTTPException(429, "Too many failed sign-ins. Try again in 15 minutes.")
     if token is None:
         raise HTTPException(401, "Wrong email or password.")
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-    response.set_cookie(COOKIE, token, max_age=accounts.SESSION_DAYS * 86400, httponly=True,
-                        secure=secure, samesite="lax", path="/")
+    set_session_cookie(request, response, token)
     return {"email": accounts.normalize_email(body.email)}
 
 
