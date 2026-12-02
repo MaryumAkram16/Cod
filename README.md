@@ -8,6 +8,8 @@ Pakistani COD sellers lose orders every day to scans like *Customer refused* or 
 
 ![COD Resolve dashboard](docs/screenshots/dashboard.png)
 
+*A messy courier report imported: 5 failed parcels in, 3 rows skipped with the reason for each, and the agent has planned every case.*
+
 ## Features
 
 - **Import real, messy courier reports.** Any export with a tracking number column and a status or reason column: different column names, extra columns, commas, semicolons or tabs, Excel's Windows encoding, a title row, CAPS, English, Roman Urdu or Urdu wording. Usable rows are imported; every skipped row is listed with the reason (delivered, already returning, no tracking number, duplicate…).
