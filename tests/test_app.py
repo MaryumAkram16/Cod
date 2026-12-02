@@ -103,10 +103,10 @@ def test_cross_site_post_blocked(a):
 
 
 def test_sellers_only_see_their_own_cases(a, b):
-    assert import_sample(a) == {"imported": 3, "duplicates": 0}
+    assert import_sample(a) == {"imported": 3, "duplicates": 0, "skipped": [], "skipped_count": 0}
     assert b.get("/api/cases").json() == []
     # The same report imported by another seller creates that seller's own cases.
-    assert import_sample(b) == {"imported": 3, "duplicates": 0}
+    assert import_sample(b) == {"imported": 3, "duplicates": 0, "skipped": [], "skipped_count": 0}
     ids_a = {c["id"] for c in a.get("/api/cases").json()}
     ids_b = {c["id"] for c in b.get("/api/cases").json()}
     assert len(ids_a) == len(ids_b) == 3 and not ids_a & ids_b
@@ -243,3 +243,58 @@ def test_signup_rate_limited_per_network(storage, monkeypatch):
         assert signup(c, f"judge{i}@example.com").status_code == 201
     assert signup(c, "one-more@example.com").status_code == 429
     assert signup(c, "other-network@example.com", ip="198.51.100.9").status_code == 201
+
+
+# ---------------------------------------------------------------- messy imports and sample reports
+
+def test_import_reports_skipped_rows(a):
+    r = a.post("/api/imports", content=b"AWB;Status\nX-1;CNEE REFUSED\nX-2;Delivered\n;Refused\n")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["imported"] == 1 and body["skipped_count"] == 2
+    assert [s["line"] for s in body["skipped"]] == [3, 4]
+    case = a.get("/api/cases").json()[0]
+    assert case["courier_status"] == "Customer refused"
+    assert "“CNEE REFUSED” → Customer refused" in case["events"][0]["text"]
+
+
+def test_import_with_nothing_usable(a):
+    r = a.post("/api/imports", content=b"name,city\nAli,Lahore\n")
+    assert r.status_code == 422 and "tracking number column" in r.json()["detail"]
+
+
+def test_samples_are_listed_and_downloadable(storage):
+    c = TestClient(app_module.app)
+    samples = c.get("/api/samples").json()
+    assert len(samples) == 5
+    for s in samples:
+        r = c.get(s["url"])
+        assert r.status_code == 200 and len(r.content) > 50
+    assert c.get("/samples/../app.py").status_code == 404
+    assert c.get("/samples/nope.csv").status_code == 404
+
+
+def test_every_sample_imports_through_the_api(a):
+    for s in TestClient(app_module.app).get("/api/samples").json():
+        r = a.post("/api/imports", content=TestClient(app_module.app).get(s["url"]).content)
+        assert r.status_code == 200 and r.json()["imported"] >= 4, (s["name"], r.text)
+
+
+def test_demo_signup_starts_with_a_random_sample(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "")
+    monkeypatch.setattr(app_module, "DEMO", True)
+    judge = TestClient(app_module.app)
+    r = signup(judge, "judge@example.com")
+    sample = r.json()["sample"]
+    assert sample["imported"] >= 4 and sample["title"]
+    assert len(judge.get("/api/cases").json()) == sample["imported"]
+
+
+def test_real_signup_starts_empty(storage, monkeypatch):
+    monkeypatch.setattr(app_module, "SIGNUP", True)
+    monkeypatch.setattr(app_module, "SIGNUP_CODE", "")
+    monkeypatch.setattr(app_module, "DEMO", False)
+    seller = TestClient(app_module.app)
+    assert signup(seller, "seller@example.com").json()["sample"] is None
+    assert seller.get("/api/cases").json() == []
