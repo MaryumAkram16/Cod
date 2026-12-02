@@ -1,0 +1,11 @@
+Failed Deliveries Report - Week 48,,,,,
+Sr #,Tracking No.,Order ID,Customer City,Delivery Status,Seller Remarks
+1,KHI-48-20117,ORD-5521,Karachi,CNEE REFUSED,"Buyer paid Rs. 200 advance, unlikely to refuse"
+2,KHI-48-20118,ORD-5522,Karachi,Refused by consignee,
+3,KHI-48-20131,ORD-5530,Karachi,Incomplete Address,"Flat number missing, Block 13-D"
+4,KHI-48-20140,ORD-5534,Hyderabad,Consignee not available,Buyer works night shifts
+5,KHI-48-20152,ORD-5539,Karachi,DELIVERED,
+6,,ORD-5541,Karachi,Refused,No tracking number on this row
+7,KHI-48-20118,ORD-5522,Karachi,Refused by consignee,
+8,KHI-48-20160,ORD-5543,Karachi,Call not attended,"  extra   spaces   in   this note  "
+,,,,,

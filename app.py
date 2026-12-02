@@ -3,6 +3,7 @@ import hmac
 import io
 import json
 import os
+import random
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,12 +16,11 @@ from pydantic import BaseModel, Field
 
 import accounts
 import agent
+import importer
 from db import StorageNotConfigured, connect
 
 ROOT = Path(__file__).resolve().parent
 MAX_UPLOAD = 64 * 1024
-FIELDS = {"tracking_ref", "courier_status", "seller_note"}
-STATUSES = {"customer refused", "address incomplete", "customer unavailable"}
 
 
 COOKIE = "cod_session"
@@ -71,27 +71,47 @@ def require_demo():
 
 def parse_upload(payload):
     try:
-        reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
-        if not reader.fieldnames or len(reader.fieldnames) != len(FIELDS) or set(reader.fieldnames) != FIELDS:
-            raise ValueError("CSV columns must be tracking_ref, courier_status, seller_note.")
-        rows = []
-        for record in reader:
-            line = reader.line_num
-            if None in record or None in record.values():
-                raise ValueError(f"CSV line {line} has the wrong number of fields.")
-            ref = record["tracking_ref"].strip()
-            status = record["courier_status"].strip()
-            note = record["seller_note"].strip()
-            if not ref or len(ref) > 80 or len(note) > 500 or status.lower() not in STATUSES:
-                raise ValueError(f"Line {line} needs a tracking reference, supported status, and a note of at most 500 characters.")
-            rows.append((ref, status, note, line))
-        if not rows:
-            raise ValueError("The CSV needs at least one case.")
-        return rows
-    except UnicodeDecodeError as exc:
-        raise HTTPException(422, "Save the CSV as UTF-8.") from exc
-    except (ValueError, csv.Error) as exc:
+        return importer.parse_report(payload)
+    except importer.ReportError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+def import_rows(db, seller, rows):
+    """Adds parsed report rows to the seller's inbox. Returns how many were new."""
+    imported = 0
+    for ref, status, note, line, raw in rows:
+        case_id = db.insert(
+            """INSERT INTO cases (seller_id, tracking_ref, courier_status, seller_note, source_row)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT (seller_id, tracking_ref, courier_status, seller_note) DO NOTHING""",
+            (seller, ref, status, note, line))
+        if case_id is not None:
+            imported += 1
+            said = f"\u201c{raw}\u201d \u2192 {status}" if raw.lower() != status.lower() else status
+            add_event(db, seller, case_id, "imported", f"Imported from courier report (line {line}): {said}")
+    return imported
+
+
+# Synthetic courier reports for demos, each messy in a different way.
+SAMPLES = {
+    "karachi-weekly-report": ("Karachi weekly report", "Title row, extra columns, CAPS statuses, a delivered parcel, a blank tracking number and a duplicate"),
+    "lahore-ndr-export": ("Lahore NDR export", "Semicolon-separated, lowercase headers, Roman Urdu reasons, an RTO row"),
+    "islamabad-whatsapp-orders": ("Islamabad WhatsApp orders", "Urdu-script seller notes, mixed-case statuses, a buyer contradicting the refusal"),
+    "multan-excel-export": ("Multan Excel export", "Windows (Excel) encoding, vague statuses with the real reason in another column"),
+    "rawalpindi-portal-tab": ("Rawalpindi courier portal", "Tab-separated portal download with COD amounts and a parcel still out for delivery"),
+}
+
+
+def sample_path(name):
+    if name not in SAMPLES:
+        raise HTTPException(404, "No such sample.")
+    return ROOT / "samples" / f"{name}.csv"
+
+
+def import_random_sample(db, seller):
+    name = random.choice(list(SAMPLES))
+    rows, skipped = importer.parse_report(sample_path(name).read_bytes())
+    return {"title": SAMPLES[name][0], "file": f"{name}.csv", "imported": import_rows(db, seller, rows),
+            "duplicates": 0, "skipped": skipped, "skipped_count": len(skipped)}
 
 
 FMT = "%Y-%m-%d %H:%M:%S"
@@ -139,6 +159,16 @@ def sample():
     return FileResponse(ROOT / "sample.csv", filename="sample.csv")
 
 
+@app.get("/api/samples")
+def list_samples():
+    return [{"name": n, "title": t, "about": a, "url": f"/samples/{n}.csv"} for n, (t, a) in SAMPLES.items()]
+
+
+@app.get("/samples/{name}.csv")
+def download_sample(name: str):
+    return FileResponse(sample_path(name), filename=f"{name}.csv", media_type="text/csv")
+
+
 # ---------------------------------------------------------------- accounts
 
 def set_session_cookie(request, response, token):
@@ -170,12 +200,14 @@ def signup(body: Signup, request: Request, response: Response):
         raise HTTPException(404, "Sign-up is closed. Ask the admin for an account.")
     if SIGNUP_CODE and not hmac.compare_digest(body.code.strip().encode(), SIGNUP_CODE.encode()):
         raise HTTPException(403, "That invite code is not valid.")
-    error = None
+    error, sample = None, None
     with closing(connect()) as db:
         with db:
             try:
                 seller_id = accounts.register(db, body.email, body.password, client_ip(request))
                 token = accounts.start_session(db, seller_id)
+                if DEMO:  # new demo accounts start with a random messy courier report
+                    sample = import_random_sample(db, seller_id)
             except accounts.TooManyAttempts:
                 error = (429, "Too many new accounts from this network. Try again in an hour.")
             except ValueError as exc:
@@ -183,7 +215,7 @@ def signup(body: Signup, request: Request, response: Response):
     if error:
         raise HTTPException(*error)
     set_session_cookie(request, response, token)
-    return {"email": accounts.normalize_email(body.email)}
+    return {"email": accounts.normalize_email(body.email), "sample": sample}
 
 
 class Login(BaseModel):
@@ -234,18 +266,11 @@ async def import_csv(request: Request, seller: int = Depends(current_seller)):
         if len(payload) + len(chunk) > MAX_UPLOAD:
             raise HTTPException(413, "Use a CSV of 64 KB or less.")
         payload.extend(chunk)
-    rows = parse_upload(payload)
-    imported = 0
+    rows, skipped = parse_upload(payload)
     with closing(connect()) as db, db:
-        for ref, status, note, line in rows:
-            case_id = db.insert(
-                """INSERT INTO cases (seller_id, tracking_ref, courier_status, seller_note, source_row)
-                   VALUES (?, ?, ?, ?, ?) ON CONFLICT (seller_id, tracking_ref, courier_status, seller_note) DO NOTHING""",
-                (seller, ref, status, note, line))
-            if case_id is not None:
-                imported += 1
-                add_event(db, seller, case_id, "imported", f"Imported from courier report (line {line}): {status}")
-    return {"imported": imported, "duplicates": len(rows) - imported}
+        imported = import_rows(db, seller, rows)
+    return {"imported": imported, "duplicates": len(rows) - imported,
+            "skipped": skipped[:importer.MAX_SKIPPED_REPORTED], "skipped_count": len(skipped)}
 
 
 @app.get("/api/cases")

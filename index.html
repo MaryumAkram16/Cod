@@ -105,6 +105,21 @@ main { max-width:1280px; margin:0 auto; padding:1.25rem clamp(1rem,3vw,2rem) 2re
 .drop p { flex:1; min-width:220px; color:var(--muted); font-size:.88rem; }
 .drop p strong { color:var(--ink); }
 .drop input { position:absolute; width:1px; height:1px; opacity:0; }
+.samples { position:relative; }
+.samples summary { list-style:none; }
+.samples summary::-webkit-details-marker { display:none; }
+.samples .menu { position:absolute; right:0; top:calc(100% + 6px); z-index:15; width:min(360px,86vw); background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; box-shadow:var(--shadow); padding:.35rem; display:grid; cursor:default; }
+.samples .menu a { display:grid; gap:.1rem; padding:.55rem .65rem; border-radius:8px; text-decoration:none; color:var(--ink); font-size:.85rem; }
+.samples .menu a:hover, .samples .menu a:focus-visible { background:var(--brand-soft); }
+.samples .menu a span { color:var(--muted); font-size:.78rem; }
+.samples .menu p.head { padding:.4rem .65rem .2rem; font-size:.72rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); flex:none; min-width:0; }
+.import-report { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:.8rem 1rem; font-size:.86rem; display:grid; gap:.35rem; }
+.import-report[hidden] { display:none; }
+.import-report .row { display:flex; gap:.6rem; align-items:flex-start; justify-content:space-between; }
+.import-report b { color:var(--ink); }
+.import-report ul { margin:0; padding-left:1.1rem; color:var(--muted); }
+.import-report li span { color:var(--warn); font-weight:600; }
 
 /* workspace */
 .work { display:grid; grid-template-columns:360px 1fr; gap:1.1rem; align-items:start; }
@@ -321,13 +336,17 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
     <div class="stat"><div class="ic b"><svg width="20" height="20"><use href="#i-truck"/></svg></div><div><b id="s-ret">0</b><span>Returned</span></div></div>
   </section>
 
-  <label class="drop" id="drop">
+  <div class="drop" id="drop" role="button" tabindex="0" aria-label="Import a courier report CSV">
     <div class="ic"><svg width="20" height="20"><use href="#i-upload"/></svg></div>
-    <p><strong>Import a courier report.</strong> Drop a CSV here or click to choose. Columns: <span class="mono">tracking_ref, courier_status, seller_note</span>.</p>
-    <a class="btn sm ghost" href="/sample.csv" onclick="event.stopPropagation()">Sample CSV</a>
-    <button class="btn sm ghost demo-only" type="button" id="reset" onclick="event.preventDefault()">Reset demo</button>
-    <input type="file" id="file" accept=".csv,text/csv">
-  </label>
+    <p><strong>Import a courier report.</strong> Drop a CSV here or click to choose. Any courier export works: it needs a tracking number column and a status or reason column.</p>
+    <details class="samples" id="samples">
+      <summary class="btn sm ghost">Sample reports</summary>
+      <div class="menu" id="sample-menu"><p class="head">Download a messy sample to try</p></div>
+    </details>
+    <button class="btn sm ghost demo-only" type="button" id="reset">Reset demo</button>
+    <input type="file" id="file" accept=".csv,text/csv,text/plain" tabindex="-1">
+  </div>
+  <div class="import-report" id="import-report" hidden role="status"></div>
 
   <section class="work">
     <div class="panel queue">
@@ -683,7 +702,7 @@ $('#ff').onclick = async () => {
 };
 $('#reset').onclick = async () => {
   if (!confirm('Clear all cases and start the demo again?')) return;
-  await post('/api/reset'); state.selected = null; await loadCases(); say('Demo reset.');
+  await post('/api/reset'); state.selected = null; $('#import-report').hidden = true; await loadCases(); say('Demo reset.');
 };
 
 function loadAgent() { return request('/api/agent').then(a => {
@@ -693,30 +712,73 @@ function loadAgent() { return request('/api/agent').then(a => {
   chip.title = a.enabled ? 'Gemini plans each case using tools' : 'Set GEMINI_API_KEY to enable Gemini';
 }).catch(() => {}); }
 
-async function importBody(body) {
+function showReport(r, source) {
+  const box = $('#import-report'), plural = n => n + ' parcel' + (n === 1 ? '' : 's');
+  box.replaceChildren();
+  const row = document.createElement('div'); row.className = 'row';
+  const p = document.createElement('p');
+  const b = document.createElement('b'); b.textContent = 'Imported ' + plural(r.imported);
+  p.append(b, (source ? ' from ' + source : '') + (r.duplicates ? ' · ' + r.duplicates + ' already in your inbox' : '')
+    + (r.skipped_count ? ' · skipped ' + r.skipped_count + ' row' + (r.skipped_count === 1 ? '' : 's') + ':' : '.'));
+  const close = document.createElement('button'); close.type = 'button'; close.className = 'btn sm ghost'; close.textContent = 'Dismiss';
+  close.onclick = () => { box.hidden = true; };
+  row.append(p, close); box.append(row);
+  if (r.skipped_count) {
+    const ul = document.createElement('ul');
+    for (const s of r.skipped) {
+      const li = document.createElement('li'), sp = document.createElement('span');
+      sp.textContent = 'Line ' + s.line + ': '; li.append(sp, s.reason); ul.append(li);
+    }
+    if (r.skipped_count > r.skipped.length) { const li = document.createElement('li'); li.textContent = '…and ' + (r.skipped_count - r.skipped.length) + ' more'; ul.append(li); }
+    box.append(ul);
+  }
+  box.hidden = false;
+}
+async function importBody(body, source) {
   say('Importing…');
   try {
     const r = await request('/api/imports', { method: 'POST', body });
-    say(r.imported + ' imported · ' + r.duplicates + ' already in the inbox');
+    say(r.imported + ' imported' + (r.duplicates ? ' · ' + r.duplicates + ' already in the inbox' : '') + (r.skipped_count ? ' · ' + r.skipped_count + ' skipped' : ''));
+    showReport(r, source);
     state.filter = 'act'; syncTabs();
     await loadCases();
     if (r.imported) await runInbox();
   } catch (e) { say(e.message, true); }
 }
-async function loadSample() { importBody(await (await fetch('/sample.csv')).blob()); }
+let samplesList = null;
+async function samples() { return samplesList || (samplesList = await request('/api/samples')); }
+async function loadSample() {
+  const list = await samples();
+  const pool = list.length > 1 ? list.filter(s => s.name !== state.lastSample) : list;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  state.lastSample = pick.name;
+  importBody(await (await fetch(pick.url)).blob(), 'the sample \u201c' + pick.title + '\u201d');
+}
+samples().then(list => {
+  const menu = $('#sample-menu');
+  for (const s of list) {
+    const a = document.createElement('a'); a.href = s.url; a.download = s.name + '.csv';
+    const t = document.createElement('b'); t.textContent = s.title;
+    const d = document.createElement('span'); d.textContent = s.about;
+    a.append(t, d); menu.append(a);
+  }
+}).catch(() => {});
 function syncTabs() { document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x.dataset.filter === state.filter)); }
 
-$('#file').onchange = e => { const file = e.target.files[0]; if (file) importBody(file); e.target.value = ''; };
+$('#file').onchange = e => { const file = e.target.files[0]; if (file) importBody(file, file.name); e.target.value = ''; };
 const drop = $('#drop');
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const file = e.dataTransfer.files[0]; if (file) importBody(file); };
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const file = e.dataTransfer.files[0]; if (file) importBody(file, file.name); };
+drop.onclick = e => { if (!e.target.closest('a, button, details, input')) $('#file').click(); };
+drop.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === drop) { e.preventDefault(); $('#file').click(); } };
+document.addEventListener('click', e => { const d = $('#samples'); if (d.open && !d.contains(e.target)) d.open = false; });
 $('#load-sample').onclick = loadSample;
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { state.filter = b.dataset.filter; syncTabs(); state.selected = null; render(); });
 $('#search').oninput = e => { state.q = e.target.value; render(); };
 function signedOut() {
   document.body.classList.add('signed-out');
-  state.cases = []; state.selected = null;
+  state.cases = []; state.selected = null; $('#import-report').hidden = true;
   if (typeof auth !== 'undefined') setMode('signin');
   setTimeout(() => document.querySelector('#login-form [name="email"]').focus(), 0);
 }
@@ -754,10 +816,16 @@ $('#login-form').onsubmit = async e => {
   const form = e.target, btn = $('#login-submit'), err = $('#login-err');
   err.textContent = ''; btn.disabled = true;
   try {
-    if (auth.mode === 'signup') await post('/api/signup', { email: form.email.value, password: form.password.value, code: form.code.value });
+    let created = null;
+    if (auth.mode === 'signup') created = await post('/api/signup', { email: form.email.value, password: form.password.value, code: form.code.value });
     else await post('/api/login', { email: form.email.value, password: form.password.value });
     form.password.value = '';
     await signedIn(await request('/api/me'));
+    if (created && created.sample) {
+      showReport(created.sample, 'the sample \u201c' + created.sample.title + '\u201d');
+      state.lastSample = created.sample.file.replace(/\.csv$/, '');
+      if (state.cases.some(c => c.needs_action && !c.plan)) await runInbox();
+    }
   } catch (x) { err.textContent = x.message; }
   finally { btn.disabled = false; }
 };

@@ -1,0 +1,7 @@
+CN #,Shipper Ref,Status,Undelivered Reason,Notes
+MUX-55101,SR-1,Undelivered,Customer refused – said order not placed,"COD Rs. 3,450 – first order from this buyer"
+MUX-55102,SR-2,Undelivered,Out of delivery zone,Buyer’s village is just outside the city
+MUX-55103,SR-3,Attempted,Door locked,
+MUX-55104,SR-4,Undelivered,,Courier export has no reason for this one
+MUX-55105,SR-5,Pending,Customer asked to deliver next week,Eid shopping order
+MUX-55106,SR-6,Returned to shipper,Customer refused,
