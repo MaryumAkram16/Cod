@@ -26,7 +26,10 @@ PREFERRED = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")  # tested working
 FALLBACK_MODELS = ["gemini-flash-latest", "gemini-3-flash", "gemini-2.5-flash", "gemini-flash-lite-latest"]
 MODEL = PREFERRED or "auto"
 MAX_TURNS = 7
-DEADLINE = 85  # seconds for one agent run, all attempts together
+DEADLINE = 35  # seconds for one agent run, all attempts together
+CALL_TIMEOUT = 20  # seconds for one Gemini request
+COOLDOWN = 120  # seconds to skip Gemini after it reports the key's quota is used up
+_cooldown = {}
 _working = {"model": None}
 _cache = {"list": None}
 
@@ -316,13 +319,13 @@ def run_loop(model, ctx, trace, deadline):
             raise AgentError("ran out of time")
         t0 = time.monotonic()
         try:
-            data = _post(model, body | {"contents": contents}, timeout=min(40, left))
+            data = _post(model, body | {"contents": contents}, timeout=min(CALL_TIMEOUT, left))
         except urllib.error.HTTPError as exc:
             if exc.code != 400 or "thinkingConfig" not in body["generationConfig"]:
                 raise
             log(f"{model}: thinkingLevel not supported, retrying without it")
             body["generationConfig"].pop("thinkingConfig")
-            data = _post(model, body | {"contents": contents}, timeout=min(40, deadline - time.monotonic()))
+            data = _post(model, body | {"contents": contents}, timeout=min(CALL_TIMEOUT, deadline - time.monotonic()))
         log(f"{model}: turn {turn + 1} took {time.monotonic() - t0:.1f}s")
         parts = data["candidates"][0]["content"].get("parts", [])
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
@@ -553,45 +556,58 @@ def analyze(ctx, only=None):
         return {"source": "rules", "next_step": "none", "action": "Case closed", "trace": [{"step": "Case closed", "detail": "No further action"}]}
     if enabled():
         start, last_err, fallback = time.monotonic(), None, None
-        for model in ([only] if only else candidates()[:3]):
+        cooling = _cooldown.get("quota", 0) > time.monotonic()
+        models = [] if cooling and not only else [only] if only else candidates()[:2]
+        if not models:
+            fallback = "The AI service has reached its usage limit for now, so the built-in rules chose the next step."
+        for model in models:
             if time.monotonic() - start > DEADLINE - 10:
                 break
-            attempt = []
-            try:
-                t0 = time.monotonic()
+            attempt, retried = [], False
+            t0 = time.monotonic()
+            while True:
                 try:
                     raw = run_loop(model, ctx, attempt, start + DEADLINE)
+                    plan, checks = guard(raw, ctx, "gemini", model)
                 except urllib.error.HTTPError as exc:
-                    if exc.code not in (429, 503) or time.monotonic() - start > DEADLINE - 25:
-                        raise
-                    log(f"{model}: HTTP {exc.code}, retrying once in 2s")
-                    time.sleep(2)
-                    attempt = []
-                    raw = run_loop(model, ctx, attempt, start + DEADLINE)
-                plan, checks = guard(raw, ctx, "gemini", model)
+                    try:
+                        msg = json.loads(exc.read()).get("error", {}).get("message", "")
+                    except Exception:
+                        msg = ""
+                    last_err = f"{model}: HTTP {exc.code}" + (f" ({msg[:100]})" if msg else "")
+                    log(last_err)
+                    if exc.code == 429 and "quota" in msg.lower():
+                        # Quota used up: retrying won't help, and waiting would make the seller wait.
+                        _cooldown["quota"] = time.monotonic() + COOLDOWN
+                        models = []
+                        fallback = "The AI service has reached its usage limit for now, so the built-in rules chose the next step."
+                    elif exc.code in (429, 503) and not retried and time.monotonic() - start < DEADLINE - 20:
+                        log(f"{model}: retrying once in 2s")
+                        time.sleep(2)
+                        attempt, retried = [], True
+                        continue
+                    raw = None
+                    if exc.code not in (404, 429, 500, 503):
+                        models = []
+                except AgentError as exc:
+                    last_err = f"{model}: plan rejected ({exc})"
+                    log(last_err)
+                    trace += attempt + [{"step": "Safety check stopped the AI's plan", "detail": _sentence(exc), "tool": "guard", "warn": True}]
+                    fallback = "The built-in rules chose a safer next step instead."
+                    models, raw = [], None
+                except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                    last_err = f"{model}: {type(exc).__name__}"
+                    log(last_err)
+                    raw = None
+                break
+            if raw is not None:
                 log(f"{model}: plan in {time.monotonic() - t0:.1f}s, {len(attempt)} steps")
                 _working["model"] = model
                 trace += [{"step": "AI agent started", "detail": f"Looking at this parcel (now: {STAGES[ctx['stage']]})."}] + attempt
                 trace += [{"step": "Safety check", "detail": c, "tool": "guard"} for c in checks]
                 return plan | {"trace": trace}
-            except urllib.error.HTTPError as exc:
-                try:
-                    msg = json.loads(exc.read()).get("error", {}).get("message", "")
-                except Exception:
-                    msg = ""
-                last_err = f"{model}: HTTP {exc.code}" + (f" ({msg[:100]})" if msg else "")
-                log(last_err)
-                if exc.code not in (404, 429, 500, 503):
-                    break
-            except AgentError as exc:
-                last_err = f"{model}: plan rejected ({exc})"
-                log(last_err)
-                trace += attempt + [{"step": "Safety check stopped the AI's plan", "detail": _sentence(exc), "tool": "guard", "warn": True}]
-                fallback = "The built-in rules chose a safer next step instead."
+            if not models:
                 break
-            except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError) as exc:
-                last_err = f"{model}: {type(exc).__name__}"
-                log(last_err)
         # Technical details (model, HTTP codes) go to the server log, not the seller's screen.
         trace.append({"step": "Used the built-in rules", "detail": fallback or "The AI service wasn't available just now, so the built-in rules chose the next step.", "warn": True})
     else:
