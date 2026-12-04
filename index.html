@@ -452,7 +452,13 @@ footer { text-align:center; color:var(--faint); font-size:.78rem; padding:0 1rem
 
 <script>
 const $ = s => document.querySelector(s);
-const state = { cases: [], filter: 'act', q: '', selected: null, lang: {}, busy: new Set(), kind: {} };
+const state = { cases: [], filter: 'act', q: '', selected: null, lang: {}, busy: new Set(), kind: {}, drafts: {} };
+// Plans saved before the plain-language wording still carry tool names; show them in plain words too.
+const OLD_STEPS = { read_case: "Read the parcel's history", lookup_courier_status: "Checked what the courier's status means",
+  get_seller_policy: 'Checked your rules', check_follow_up: "Checked if it's time to follow up", submit_plan: 'Decided',
+  Guardrail: 'Safety check', 'Guardrail blocked plan': "Safety check stopped the AI's plan", 'Agent started': 'AI agent started',
+  'Switched to rule planner': 'Used the built-in rules', 'Rule planner': 'Used the built-in rules' };
+const plainStep = s => OLD_STEPS[s.tool] || OLD_STEPS[s.step] || s.step;
 const STAGE_FLOW = [['new', 'New'], ['awaiting', 'Waiting'], ['reattempt_requested', 'Re-attempt'], ['closed', 'Closed']];
 const QUICK = {
   buyer_reply: ['Haan ji, Friday ko bhej dein', 'Nahi chahiye, cancel kar dein', 'House 12, Street 4, near Al-Fatah pharmacy', 'کل شام کو بھیج دیں'],
@@ -567,11 +573,11 @@ function renderDetail() {
   f('stepper').replaceWith(stepper(c));
 
   // agent panel
-  const srcLabel = r ? ({ gemini: 'Gemini', rules: 'Rule planner' }[r.source] || r.source) : 'Idle';
+  const srcLabel = r ? ({ gemini: 'Gemini AI', rules: 'Built-in rules' }[r.source] || r.source) : 'Idle';
   f('srcbadge').textContent = srcLabel;
   if (!r || r.source !== 'gemini') f('srcbadge').classList.add('rules');
   if (r?.priority && !closed(c)) { f('prio').textContent = r.priority + ' priority'; f('prio').classList.add(r.priority); }
-  const steps = busy ? [{ step: 'Working', detail: 'Calling tools: reading the case, courier rules and your policy…', warn: true }]
+  const steps = busy ? [{ step: 'Working', detail: 'Reading the parcel history, the courier status and your rules…', warn: true }]
     : closed(c) ? [{ step: 'Case closed', detail: c.stage_label }]
     : (r?.trace || [{ step: 'Idle', detail: c.needs_action ? 'Something changed. Run the agent to plan the next step.' : 'Waiting. The agent will plan again when a reply arrives or the follow-up is due.', warn: true }]);
   steps.forEach((s, i) => {
@@ -580,8 +586,7 @@ function renderDetail() {
     if (s.warn) li.className = 'warn'; else if (s.tool === 'guard') li.className = 'guard';
     li.innerHTML = '<div></div>';
     const d = li.firstChild;
-    if (s.tool && s.tool !== 'guard') { const tc = document.createElement('span'); tc.className = 'tool'; tc.textContent = s.tool + '()'; d.append(tc); }
-    const b = document.createElement('b'); b.textContent = (s.tool && s.tool !== 'guard' ? '' : s.step + ': '); d.append(b);
+    const b = document.createElement('b'); b.textContent = plainStep(s) + ': '; d.append(b);
     const sp = document.createElement('span'); sp.textContent = s.detail; d.append(sp);
     f('trace').append(li);
   });
@@ -641,18 +646,25 @@ function renderDetail() {
   if (closed(c)) f('updatebox').remove();
   else {
     const kind = () => state.kind[c.id] || 'buyer_reply';
-    const ta = f('updatetext'), quick = f('quick'), seg = t.querySelector('.seg');
+    const ta = f('updatetext'), quick = f('quick'), seg = t.querySelector('.seg'), logbtn = f('logbtn');
+    // Each tab keeps its own draft, so text typed as a buyer reply never gets logged as a courier update.
+    const drafts = state.drafts[c.id] ||= { buyer_reply: '', courier_update: '' };
+    const setText = v => { ta.value = v; ta.dir = /[؀-ۿ]/.test(v) ? 'rtl' : 'ltr'; drafts[kind()] = v; };
+    ta.oninput = () => { drafts[kind()] = ta.value; ta.dir = /[؀-ۿ]/.test(ta.value) ? 'rtl' : 'ltr'; };
     const paint = () => {
+      setText(drafts[kind()]);
+      logbtn.textContent = kind() === 'buyer_reply' ? 'Log buyer reply & run agent' : 'Log courier update & run agent';
       seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind()));
       ta.placeholder = kind() === 'buyer_reply' ? "Paste the buyer's WhatsApp reply (English, Urdu or Roman Urdu)" : 'Paste the courier\'s update or call log';
-      quick.replaceChildren(...QUICK[kind()].map(q => { const b = document.createElement('button'); b.type = 'button'; b.className = 'quick'; b.textContent = q; b.onclick = () => { ta.value = q; ta.dir = /[؀-ۿ]/.test(q) ? 'rtl' : 'ltr'; }; return b; }));
+      quick.replaceChildren(...QUICK[kind()].map(q => { const b = document.createElement('button'); b.type = 'button'; b.className = 'quick'; b.textContent = q; b.onclick = () => setText(q); return b; }));
     };
     seg.querySelectorAll('button').forEach(b => b.onclick = () => { state.kind[c.id] = b.dataset.kind; paint(); });
     paint();
-    f('logbtn').onclick = async () => {
+    logbtn.onclick = async () => {
       if (!ta.value.trim()) return say('Type or pick a reply first.', true);
       try {
         await post('/api/cases/' + c.id + '/events', { kind: kind(), text: ta.value });
+        drafts[kind()] = '';
         say((kind() === 'buyer_reply' ? 'Buyer reply' : 'Courier update') + ' logged. Agent is re-planning…');
         await loadCases(); await runAgent(c.id);
       } catch (err) { say(err.message, true); }
@@ -708,7 +720,7 @@ $('#reset').onclick = async () => {
 function loadAgent() { return request('/api/agent').then(a => {
   const chip = $('#agent-chip');
   chip.classList.toggle('on', a.enabled);
-  chip.querySelector('span').textContent = a.enabled ? 'Gemini agent' + (a.model && a.model !== 'auto' ? ' · ' + a.model : '') : 'Agent: rule planner';
+  chip.querySelector('span').textContent = a.enabled ? 'Gemini agent' + (a.model && a.model !== 'auto' ? ' · ' + a.model : '') : 'Agent: built-in rules';
   chip.title = a.enabled ? 'Gemini plans each case using tools' : 'Set GEMINI_API_KEY to enable Gemini';
 }).catch(() => {}); }
 

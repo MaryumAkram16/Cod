@@ -44,17 +44,17 @@ STATUS_RULES = {
     "customer refused": {
         "meaning": "Rider recorded that the buyer refused the parcel at the door or on the phone.",
         "evidence_from_courier": "Usually none attached to the scan. Call logs or rider remarks must be requested.",
-        "verify": "Treat as unverified until the buyer confirms. Ask the buyer and request attempt evidence.",
+        "verify": "Not confirmed yet. Ask the buyer what happened, and ask the courier for proof of the attempt (call log or rider remarks).",
     },
     "address incomplete": {
         "meaning": "Rider could not locate the address with the details given.",
         "evidence_from_courier": "Scan only; the missing part of the address is rarely specified.",
-        "verify": "Get the full address and a landmark from the buyer, then share it with the courier.",
+        "verify": "Get the full address and a nearby landmark from the buyer, then share it with the courier.",
     },
     "customer unavailable": {
         "meaning": "Rider says the buyer could not be reached or was not at the address.",
         "evidence_from_courier": "Scan only; whether the rider called is unknown.",
-        "verify": "Ask the buyer for an available time, and ask the courier whether a call was made.",
+        "verify": "Ask the buyer when they will be available, and ask the courier whether the rider called.",
     },
 }
 
@@ -242,6 +242,9 @@ Work like an operations assistant:
    numbers or amounts), short polite drafts per the seller's tone, Urdu in Urdu script,
    and follow_up_hours from the policy. recommend_return always needs a courier_message asking
    the courier to return the parcel to origin. Leave other messages empty when the step needs none.
+5. The seller is a busy shop owner, not a technical person. Write reasoning, known_facts,
+   uncertain and contradiction in short, plain English. Never mention tool names, stage codes
+   (like awaiting_buyer), field names or words like "timeline event" or "evidence signal".
 The seller approves your plan before anything happens."""
 
 # ---------------------------------------------------------------- Gemini plumbing
@@ -330,27 +333,42 @@ def run_loop(model, ctx, trace, deadline):
         for call in calls:
             name, args = call.get("name"), call.get("args") or {}
             if name == "submit_plan":
-                trace.append({"step": "Submitted plan", "detail": f"next step: {NEXT_STEPS.get(args.get('next_step'), ('?',))[0]}", "tool": "submit_plan"})
+                trace.append({"step": "Decided", "detail": NEXT_STEPS.get(args.get("next_step"), ("?",))[0]})
                 return args
             if name not in TOOLS:
                 raise AgentError(f"unknown tool {name}")
             result = TOOLS[name][0](ctx, args)
-            trace.append({"step": f"Called {name}", "detail": summarize(name, result), "tool": name})
+            trace.append({"step": STEP_LABELS[name], "detail": summarize(name, result)})
             responses.append({"functionResponse": {"name": name, "response": {"result": result}}})
         contents.append({"role": "user", "parts": responses})
     raise AgentError("no plan after the turn limit")
 
 
+# What the seller sees for each tool call: plain words, no function names or internal codes.
+STEP_LABELS = {
+    "read_case": "Read the parcel's history",
+    "lookup_courier_status": "Checked what the courier's status means",
+    "get_seller_policy": "Checked your rules",
+    "check_follow_up": "Checked if it's time to follow up",
+}
+
+
+def _count(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
 def summarize(name, result):
     if name == "read_case":
-        return f"stage {result['stage']}, {len(result['timeline'])} timeline events, {result['reattempts_requested']} re-attempts so far"
+        return (f"Now: {STAGES.get(result['stage'], result['stage'])}. {_count(len(result['timeline']), 'update')} so far, "
+                f"{_count(result['reattempts_requested'], 're-attempt')} booked.")
     if name == "lookup_courier_status":
         return result.get("verify", "")
     if name == "get_seller_policy":
-        return f"max {POLICY['max_reattempts']} re-attempts, follow up every {POLICY['follow_up_hours']}h, {POLICY['reminder_limit']} reminders"
+        return (f"Up to {POLICY['max_reattempts']} re-attempts, follow up every {POLICY['follow_up_hours']} hours, "
+                f"up to {POLICY['reminder_limit']} reminders.")
     if name == "check_follow_up":
-        due = "follow-up due now" if result["follow_up_due"] else "follow-up not due"
-        return due + ("; new reply waiting" if result["new_reply_since_last_action"] else "; no new reply")
+        due = "It's time to follow up" if result["follow_up_due"] else "Not time to follow up yet"
+        return due + ("; a new reply has come in." if result["new_reply_since_last_action"] else "; no new reply.")
     return ""
 
 # ---------------------------------------------------------------- guardrails
@@ -365,19 +383,19 @@ def guard(raw, ctx, source, model=None):
     stage, checks = ctx["stage"], []
     step = raw.get("next_step")
     if step not in ALLOWED.get(stage, set()):
-        raise AgentError(f"'{step}' is not allowed in stage {stage}")
-    checks.append(f"“{NEXT_STEPS[step][0]}” is allowed in stage “{STAGES[stage]}”")
+        raise AgentError(f"“{NEXT_STEPS.get(step, (step,))[0]}” is not a valid step while the case is “{STAGES.get(stage, stage)}”")
+    checks.append(f"“{NEXT_STEPS[step][0]}” is a valid step while the case is “{STAGES[stage]}”")
     replies = [e for e in ctx["events"] if e["kind"] == "buyer_reply"]
     if step == "request_reattempt":
         if not replies:
-            raise AgentError("a re-attempt needs a buyer reply first")
+            raise AgentError("a re-attempt needs the buyer's reply first")
         if ctx["attempts"] >= POLICY["max_reattempts"]:
-            raise AgentError("re-attempt limit reached")
-        checks.append(f"Buyer replied, and re-attempt {ctx['attempts'] + 1} of {POLICY['max_reattempts']} is within policy")
+            raise AgentError(f"all {POLICY['max_reattempts']} re-attempts allowed by your rules are used")
+        checks.append(f"The buyer replied, and this is re-attempt {ctx['attempts'] + 1} of {POLICY['max_reattempts']} allowed by your rules")
     if step == "recommend_return":
         if not replies and ctx["attempts"] < POLICY["max_reattempts"]:
-            raise AgentError("return needs a buyer cancellation or the re-attempt limit")
-        checks.append("Return backed by a buyer reply or the re-attempt limit")
+            raise AgentError("a return needs the buyer to cancel, or all re-attempts to be used")
+        checks.append("The return is backed by the buyer's reply or by all re-attempts being used")
     if step == "close_resolved":
         latest = latest_evidence(ctx)
         if latest is None:
@@ -389,10 +407,10 @@ def guard(raw, ctx, source, model=None):
         checks.append("The latest update clearly confirms delivery")
     if step == "send_reminder":
         if ctx["reminders"] >= POLICY["reminder_limit"]:
-            raise AgentError("reminder limit reached")
+            raise AgentError("all reminders allowed by your rules are sent")
         if not ctx["follow_up_due"]:
             raise AgentError("follow-up is not due yet")
-        checks.append(f"Follow-up is due; reminder {ctx['reminders'] + 1} of {POLICY['reminder_limit']}")
+        checks.append(f"It's time to follow up; reminder {ctx['reminders'] + 1} of {POLICY['reminder_limit']}")
     msgs = {k: _clean(raw.get(k), 600) for k in ("buyer_message_en", "buyer_message_ur", "courier_message")}
     if step == "send_reminder" and not (msgs["buyer_message_en"] or msgs["courier_message"]):
         raise AgentError("a reminder needs a message")
@@ -402,7 +420,7 @@ def guard(raw, ctx, source, model=None):
         raise AgentError("this step needs a courier message")
     if any("http" in v.lower() or "www." in v.lower() for v in msgs.values()):
         raise AgentError("a draft contains a link")
-    checks.append("Required messages present, no links, length capped")
+    checks.append("Messages are ready, short and have no links")
     try:
         hours = int(raw.get("follow_up_hours") or POLICY["follow_up_hours"])
     except (TypeError, ValueError):
@@ -410,7 +428,7 @@ def guard(raw, ctx, source, model=None):
     hours = max(1, min(72, hours))
     if step in ("close_resolved", "recommend_return"):
         hours = 0
-    checks.append("Seller approval required before anything happens")
+    checks.append("Nothing is sent until you approve")
     label, new_stage = NEXT_STEPS[step]
     return {
         "source": source,
@@ -523,13 +541,18 @@ def rules_plan(ctx):
 # ---------------------------------------------------------------- entry point
 
 
+def _sentence(exc):
+    text = str(exc)
+    return text[:1].upper() + text[1:] + ("" if text.endswith(".") else ".")
+
+
 def analyze(ctx, only=None):
     """Run the agent on one case context. Always returns a plan with a visible trace."""
     trace = []
     if ctx["stage"] not in ALLOWED:
         return {"source": "rules", "next_step": "none", "action": "Case closed", "trace": [{"step": "Case closed", "detail": "No further action"}]}
     if enabled():
-        start, last_err = time.monotonic(), None
+        start, last_err, fallback = time.monotonic(), None, None
         for model in ([only] if only else candidates()[:3]):
             if time.monotonic() - start > DEADLINE - 10:
                 break
@@ -548,8 +571,8 @@ def analyze(ctx, only=None):
                 plan, checks = guard(raw, ctx, "gemini", model)
                 log(f"{model}: plan in {time.monotonic() - t0:.1f}s, {len(attempt)} steps")
                 _working["model"] = model
-                trace += [{"step": "Agent started", "detail": f"{model} working stage “{STAGES[ctx['stage']]}”"}] + attempt
-                trace += [{"step": "Guardrail", "detail": c, "tool": "guard"} for c in checks]
+                trace += [{"step": "AI agent started", "detail": f"Looking at this parcel (now: {STAGES[ctx['stage']]})."}] + attempt
+                trace += [{"step": "Safety check", "detail": c, "tool": "guard"} for c in checks]
                 return plan | {"trace": trace}
             except urllib.error.HTTPError as exc:
                 try:
@@ -563,14 +586,16 @@ def analyze(ctx, only=None):
             except AgentError as exc:
                 last_err = f"{model}: plan rejected ({exc})"
                 log(last_err)
-                trace += attempt + [{"step": "Guardrail blocked plan", "detail": str(exc), "tool": "guard", "warn": True}]
+                trace += attempt + [{"step": "Safety check stopped the AI's plan", "detail": _sentence(exc), "tool": "guard", "warn": True}]
+                fallback = "The built-in rules chose a safer next step instead."
                 break
             except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError) as exc:
                 last_err = f"{model}: {type(exc).__name__}"
                 log(last_err)
-        trace.append({"step": "Switched to rule planner", "detail": last_err or "Gemini unavailable", "warn": True})
+        # Technical details (model, HTTP codes) go to the server log, not the seller's screen.
+        trace.append({"step": "Used the built-in rules", "detail": fallback or "The AI service wasn't available just now, so the built-in rules chose the next step.", "warn": True})
     else:
-        trace.append({"step": "Rule planner", "detail": "No GEMINI_API_KEY set", "warn": True})
+        trace.append({"step": "Used the built-in rules", "detail": "The AI agent isn't set up on this server, so the built-in rules chose the next step.", "warn": True})
     plan, checks = guard(rules_plan(ctx), ctx, "rules")
-    trace += [{"step": "Guardrail", "detail": c, "tool": "guard"} for c in checks]
+    trace += [{"step": "Safety check", "detail": c, "tool": "guard"} for c in checks]
     return plan | {"trace": trace}
