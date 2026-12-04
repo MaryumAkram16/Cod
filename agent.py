@@ -28,7 +28,7 @@ MODEL = PREFERRED or "auto"
 MAX_TURNS = 7
 DEADLINE = 35  # seconds for one agent run, all attempts together
 CALL_TIMEOUT = 20  # seconds for one Gemini request
-COOLDOWN = 120  # seconds to skip Gemini after it reports the key's quota is used up
+COOLDOWN = 60  # seconds to skip Gemini after it reports the key's quota is used up (limits are per minute or per day)
 _cooldown = {}
 _working = {"model": None}
 _cache = {"list": None}
@@ -574,7 +574,7 @@ def analyze(ctx, only=None):
                         msg = json.loads(exc.read()).get("error", {}).get("message", "")
                     except Exception:
                         msg = ""
-                    last_err = f"{model}: HTTP {exc.code}" + (f" ({msg[:100]})" if msg else "")
+                    last_err = f"{model}: HTTP {exc.code}" + (f" ({msg[:600]})" if msg else "")
                     log(last_err)
                     if exc.code == 429 and "quota" in msg.lower():
                         # Quota used up: retrying won't help, and waiting would make the seller wait.
